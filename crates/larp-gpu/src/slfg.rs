@@ -673,8 +673,12 @@ struct State {
     /// Frame generation on, and the frames generated to each it was asked.
     on: bool,
     generated: u32,
-    /// The most the card generates, as DLSS-G said (0 not asked yet).
+    /// The most the card generates natively, as DLSS-G reported (0 not asked yet).
+    native_most: u32,
+    /// The most the card generates, within DLSS-G and MFG unlocker limits (0 not asked yet).
     most: u32,
+    /// True after `slDLSSGSetOptions` stepped down from a rejected higher count.
+    stepped_down: bool,
     /// The input copies tagged last: kept until a later present.
     kept: Vec<Box<dyn std::any::Any + Send>>,
 }
@@ -776,7 +780,8 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
     let Some(set_options) = functions.dlssg_set_options else { return };
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
     let on = on && wanted != 0;
-    if on && state.most == 0 {
+    if on && state.native_most == 0 {
+        crate::mfg::try_unlock_loaded_providers();
         let mut options = abi::DlssgOptions::new(abi::DLSSG_ON);
         options.num_back_buffers = buffers();
         options.color_width = size[0];
@@ -785,30 +790,82 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         // SAFETY: a structure to fill, options informing the estimate.
         let code = functions.dlssg_get_state.map_or(-1, |get| unsafe { get(&viewport, &mut s, &options) });
         crate::mfg::try_unlock_loaded_providers();
-        let native_most = if code == 0 { s.num_frames_to_generate_max.max(1) } else { 1 };
-        let sl_max = crate::mfg::effective_max_generated(native_most).clamp(1, 5);
-        state.most = sl_max;
+        let native_most = if code == 0 { s.num_frames_to_generate_max.clamp(1, 5) } else { 1 };
+        state.native_most = native_most;
+        state.most = crate::mfg::effective_max_generated(native_most).clamp(1, 5);
         tracing::info!(most = state.most, native_most, code, "Streamline: DLSS Frame Generation: most frames generated to each on this card");
+    } else if on && state.native_most != 0 && !state.stepped_down {
+        let refreshed = crate::mfg::effective_max_generated(state.native_most).clamp(1, 5);
+        if refreshed != state.most {
+            state.most = refreshed;
+        }
     }
     let generated = if on { wanted.min(state.most.max(1)) } else { 0 };
     if on == state.on && generated == state.generated {
         return;
     }
-    let mut options = abi::DlssgOptions::new(if on { abi::DLSSG_ON } else { abi::DLSSG_OFF });
-    options.num_frames_to_generate = generated.max(1);
-    options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
-    options.num_back_buffers = buffers();
-    options.color_width = size[0];
-    options.color_height = size[1];
-    options.on_error_callback = Some(present_error);
-    // SAFETY: filled options for viewport 0, on the presenting thread.
-    let code = unsafe { set_options(&viewport, &options) };
+    if on {
+        crate::mfg::try_unlock_loaded_providers();
+    }
+    let try_set = |enable: bool, gen_count: u32| -> i32 {
+        let mut options = abi::DlssgOptions::new(if enable { abi::DLSSG_ON } else { abi::DLSSG_OFF });
+        options.num_frames_to_generate = gen_count.max(1);
+        options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
+        options.num_back_buffers = buffers();
+        options.color_width = size[0];
+        options.color_height = size[1];
+        options.on_error_callback = Some(present_error);
+        // SAFETY: filled options for viewport 0, on the presenting thread.
+        unsafe { set_options(&viewport, &options) }
+    };
+    let was_on = state.on;
+    let code = try_set(on, generated);
     tracing::info!(on, times = if on { generated + 1 } else { 1 }, code, result = abi::result_name(code), "Streamline: DLSS Frame Generation switched");
     if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+        if on && !was_on {
+            crate::mfg::try_unlock_loaded_providers();
+        }
         state.on = on;
         state.generated = generated;
+        if on && !crate::mfg::gate_patched() {
+            crate::mfg::try_unlock_loaded_providers();
+            let unlocked = crate::mfg::effective_max_generated(state.native_most.max(1)).clamp(1, 5);
+            if unlocked > state.most {
+                state.most = unlocked;
+                tracing::info!(most = state.most, "Streamline: DLSS Frame Generation: Ada MFG gate unlocked after provider load");
+            }
+        }
         if !on {
             FG_PER.store(1, Relaxed);
+        }
+        return;
+    }
+    if on && generated > 1 {
+        let mut fallbacks = Vec::with_capacity(2);
+        let native = state.native_most.clamp(1, 5);
+        if generated > native {
+            fallbacks.push(native);
+        }
+        let last = fallbacks.last().copied().unwrap_or(generated);
+        if last > 1 {
+            fallbacks.push(1);
+        }
+        for fallback in fallbacks {
+            let code = try_set(true, fallback);
+            tracing::warn!(
+                requested_times = generated + 1,
+                fallback_times = fallback + 1,
+                code,
+                result = abi::result_name(code),
+                "Streamline: slDLSSGSetOptions stepped down generated frames"
+            );
+            if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+                state.on = true;
+                state.generated = fallback;
+                state.most = state.most.min(fallback);
+                state.stepped_down = true;
+                return;
+            }
         }
     }
 }
@@ -884,14 +941,12 @@ pub(crate) fn status() -> Option<String> {
         return Some("Streamline: not in (see the log).".to_owned());
     }
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let on = state.as_ref().is_some_and(|s| s.on);
     let mut said = match state.as_ref() {
         Some(s) if s.on => format!("DLSS-G through Streamline: {}x (shown {}x).", s.generated + 1, FG_PER.load(Relaxed)),
         _ => "DLSS-G through Streamline: off (on at the next frame with the upscaler's inputs).".to_owned(),
     };
-    if on
-        && let Some(note) = crate::mfg::status_note()
-    {
+    drop(state);
+    if let Some(note) = crate::mfg::status_note() {
         said.push(' ');
         said.push_str(&note);
     }
