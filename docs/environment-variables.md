@@ -52,6 +52,9 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_RENODX_EXPOSURE` / `CONTRAST` / `SHADOWS` / `HIGHLIGHTS` / `SATURATION` / `BLOWOUT` / `FLARE` | floats | `0.0` / `1.0` / `0.0` / `0.0` | Fine-grained RenoDX HDR grading parameters (all adjustable live in the `F10` menu). |
 | `LARP_RENODX_VANILLA_COLOR` | `0..1` | `1` | Share of the title's own ACES hue/colourfulness in the RenoDX LUT (the luminance stays RenoDX's). Also `F10` `renodx_vanilla_color`. |
 | `LARP_RENODX_UI_SCALE` | `0.1..2` | `1` | Brightness of the interface (HUD, menus, map) against the scene while RenoDX is on: the blit scales the picture, the LUT divides the scene back (technique by moistman7, fefw-recomp `ui_nits`). Also `F10` `renodx_ui_scale`. |
+| `LARP_VIGNETTE` | `0`, `1` | `1` | The game's screen-edge vignette (build 1.0.2.1; also `F10` `vignette`, live). Ported from ReVIctory by ReTerryDavis. |
+| `LARP_DOF` | `0`, `1` | `1` | The game's depth of field (build 1.0.2.1; also `F10` `depth_of_field`, live). Ported from ReVIctory by ReTerryDavis. |
+| `LARP_POSTFX_HOOKS` | `0` to disable | on | Places the vignette/depth-of-field switch hooks at start (`0`: not placed at all). |
 | `LARP_MFG_UNLOCKER` | `0`, `1` | `0` | Loads `winmm.dll` from `mfg\` before D3D12/NGX init to unlock DLSS Frame Gen on RTX 30-series GPUs. |
 | `LARP_MFG_UNLOCKER_DLL` | `<path>` | unset | Explicit path to MFGUnlocker `winmm.dll`. |
 | `LARP_CVV` | `0`, `1`, `off`, `on` | `0` (`off`) | Opt-in NVIDIA NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR / expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable (e.g. RTX 20 Turing or Windows 10 / pre-24H2 RTX 30/40/50; also toggleable in `F10` -> `nvapi_cvv`, applies on next start). |

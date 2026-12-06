@@ -247,6 +247,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             text.trim().parse::<f64>().ok().filter(|v| (0.0..=2.0).contains(v))
         }
         Target::RenoDxBlowout | Target::RenoDxFlare => text.trim().parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
+        Target::Vignette | Target::DepthOfField => match text.trim() {
+            t if t == "1" || t.eq_ignore_ascii_case("on") || t.eq_ignore_ascii_case("true") => Some(1.0),
+            t if t == "0" || t.eq_ignore_ascii_case("off") || t.eq_ignore_ascii_case("false") => Some(0.0),
+            _ => None,
+        },
         Target::RenoDxVanillaColor => {
             let t = text.trim();
             t.parse::<f64>()
@@ -336,6 +341,8 @@ fn ours(target: Target, value: Option<f64>) {
         Target::RenoDxFlare => larp_gpu::renodx::ask_flare(value.unwrap_or(0.0)),
         Target::RenoDxVanillaColor => larp_gpu::renodx::ask_vanilla_color(value.unwrap_or(1.0)),
         Target::RenoDxUiScale => larp_gpu::renodx::ask_ui_scale(value.unwrap_or(1.0)),
+        Target::Vignette => crate::postfx::set_vignette(value.is_none_or(|v| v >= 0.5)),
+        Target::DepthOfField => crate::postfx::set_dof(value.is_none_or(|v| v >= 0.5)),
         Target::HudPlacement => larp_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => larp_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
@@ -403,6 +410,8 @@ fn ours_status(target: Target) -> String {
         | Target::RenoDxFlare
         | Target::RenoDxVanillaColor
         | Target::RenoDxUiScale
+        | Target::Vignette
+        | Target::DepthOfField
         | Target::HudPlacement
         | Target::HudScale => String::new(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
@@ -774,6 +783,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::RenoDxFlare
             | Target::RenoDxVanillaColor
             | Target::RenoDxUiScale
+            | Target::Vignette
+            | Target::DepthOfField
+        | Target::Vignette
+        | Target::DepthOfField
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -833,6 +846,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::RenoDxFlare
             | Target::RenoDxVanillaColor
             | Target::RenoDxUiScale
+            | Target::Vignette
+            | Target::DepthOfField
+        | Target::Vignette
+        | Target::DepthOfField
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail

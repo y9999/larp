@@ -56,6 +56,10 @@ pub enum Target {
     RenoDxVanillaColor,
     /// RenoDX: brightness of the interface against the scene (`larp_gpu::renodx`).
     RenoDxUiScale,
+    /// The title's screen-edge vignette (`larp_hle::postfx`): 0 off, 1 on.
+    Vignette,
+    /// The title's depth of field (`larp_hle::postfx`): 0 off, 1 on.
+    DepthOfField,
     HudPlacement,
     HudScale,
     /// The pictures frame generation makes to each of the title's frames
@@ -104,6 +108,8 @@ impl Target {
             Target::RenoDxFlare => Some("0.0"),
             Target::RenoDxVanillaColor => Some("100%"),
             Target::RenoDxUiScale => Some("100%"),
+            Target::Vignette => Some("on"),
+            Target::DepthOfField => Some("on"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("on"),
@@ -140,6 +146,8 @@ impl Target {
             | Target::RenoDxFlare
             | Target::RenoDxVanillaColor
             | Target::RenoDxUiScale
+            | Target::Vignette
+            | Target::DepthOfField
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -635,6 +643,26 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_RENODX_UI_SCALE"),
+    },
+    Setting {
+        key: "vignette",
+        page: Page::Picture,
+        label: "Vignette",
+        about: "The game's darkening of the screen's corners and edges (its PostFX vignette). Build 1.0.2.1; switches at the next frame. By ReTerryDavis (ReVIctory).",
+        target: Target::Vignette,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("LARP_VIGNETTE"),
+    },
+    Setting {
+        key: "depth_of_field",
+        page: Page::Picture,
+        label: "Depth of Field",
+        about: "The game's depth of field (bokeh and focus planes). Build 1.0.2.1; switches at the next frame. By ReTerryDavis (ReVIctory).",
+        target: Target::DepthOfField,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("LARP_DOF"),
     },
     Setting {
         key: "frame_generation",
