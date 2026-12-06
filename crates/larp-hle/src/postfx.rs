@@ -31,7 +31,7 @@
 //!   4. `+0x1fb3dd0` `DoF::IsBokehEnabled()` and 5. `+0x9d8420`
 //!      `DoF::IsFocusPlanesEnabled()`: off, they return 0.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// The vignette is drawn (read by the hooks' code as a byte).
 pub static VIGNETTE: AtomicBool = AtomicBool::new(true);
@@ -40,16 +40,33 @@ pub static DOF: AtomicBool = AtomicBool::new(true);
 
 /// The option's value (`crate::settings`); takes effect at the next frame.
 pub fn set_vignette(on: bool) {
-    if VIGNETTE.swap(on, Ordering::Relaxed) != on {
-        tracing::info!(enabled = on, "postfx: vignette");
-    }
+    let was = VIGNETTE.swap(on, Ordering::Relaxed);
+    tracing::info!(enabled = on, was, calls = %counts(), "postfx: vignette");
+    println!("settings       postfx: vignette {} (was {}); hook calls/with it off: {}", on, was, counts());
 }
 
 /// The option's value (`crate::settings`); takes effect at the next frame.
 pub fn set_dof(on: bool) {
-    if DOF.swap(on, Ordering::Relaxed) != on {
-        tracing::info!(enabled = on, "postfx: depth of field");
-    }
+    let was = DOF.swap(on, Ordering::Relaxed);
+    tracing::info!(enabled = on, was, calls = %counts(), "postfx: depth of field");
+    println!("settings       postfx: depth of field {} (was {}); hook calls/with it off: {}", on, was, counts());
+}
+
+/// How often each hooked function ran, and how often with its effect off
+/// (in the order of [`SITES`]); counted by the hooks' code, reported at each
+/// switch.
+static CALLS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+static OFFS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+const SITES: [&str; 7] = ["cbv", "pack", "dof", "range", "focus", "bokeh?", "planes?"];
+
+/// The hooks' counts as one line.
+fn counts() -> String {
+    SITES
+        .iter()
+        .enumerate()
+        .map(|(i, n)| format!("{n} {}/{}", CALLS[i].load(Ordering::Relaxed), OFFS[i].load(Ordering::Relaxed)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The title's clean "off" vignette constants (`FUN_14067e3d0` then
@@ -101,8 +118,10 @@ static DOF_FOCUS_GATE: AtomicUsize = AtomicUsize::new(0);
 #[unsafe(naked)]
 extern "C" fn upload_cbv_hook() {
     core::arch::naked_asm!(
+        "lock inc qword ptr [rip + {calls} + 0]",
         "cmp byte ptr [rip + {on}], 0",
         "jne 2f",
+        "lock inc qword ptr [rip + {offs} + 0]",
         "lea r10, [rip + {off}]",
         "mov rax, [r10]",
         "mov [rdx], rax",
@@ -126,6 +145,8 @@ extern "C" fn upload_cbv_hook() {
         on = sym VIGNETTE,
         off = sym OFF_VIGNETTE_CBV,
         original = sym UPLOAD_CBV,
+        calls = sym CALLS,
+        offs = sym OFFS,
     )
 }
 
@@ -134,14 +155,18 @@ extern "C" fn upload_cbv_hook() {
 #[unsafe(naked)]
 extern "C" fn pack_params_hook() {
     core::arch::naked_asm!(
+        "lock inc qword ptr [rip + {calls} + 8]",
         "cmp byte ptr [rip + {on}], 0",
         "jne 2f",
+        "lock inc qword ptr [rip + {offs} + 8]",
         "jmp qword ptr [rip + {off_init}]",
         "2:",
         "jmp qword ptr [rip + {original}]",
         on = sym VIGNETTE,
         off_init = sym VIGNETTE_OFF_INIT,
         original = sym PACK_PARAMS,
+        calls = sym CALLS,
+        offs = sym OFFS,
     )
 }
 
@@ -150,8 +175,10 @@ extern "C" fn pack_params_hook() {
 #[unsafe(naked)]
 extern "C" fn dof_update_hook() {
     core::arch::naked_asm!(
+        "lock inc qword ptr [rip + {calls} + 16]",
         "cmp byte ptr [rip + {on}], 0",
         "jne 2f",
+        "lock inc qword ptr [rip + {offs} + 16]",
         "mov byte ptr [rcx + 0x278], 0",
         "mov dword ptr [rcx + 0x1b8], 0",
         "jmp 3f",
@@ -162,6 +189,8 @@ extern "C" fn dof_update_hook() {
         "jmp qword ptr [rip + {original}]",
         on = sym DOF,
         original = sym DOF_UPDATE,
+        calls = sym CALLS,
+        offs = sym OFFS,
     )
 }
 
@@ -171,8 +200,10 @@ extern "C" fn dof_update_hook() {
 #[unsafe(naked)]
 extern "C" fn dof_range_hook() {
     core::arch::naked_asm!(
+        "lock inc qword ptr [rip + {calls} + 24]",
         "cmp byte ptr [rip + {on}], 0",
         "jne 2f",
+        "lock inc qword ptr [rip + {offs} + 24]",
         "test r8, r8",
         "jz 3f",
         "mov dword ptr [r8], 0",
@@ -192,6 +223,8 @@ extern "C" fn dof_range_hook() {
         "jmp qword ptr [rip + {original}]",
         on = sym DOF,
         original = sym DOF_RANGE,
+        calls = sym CALLS,
+        offs = sym OFFS,
     )
 }
 
@@ -200,13 +233,17 @@ extern "C" fn dof_range_hook() {
 #[unsafe(naked)]
 extern "C" fn dof_focus_hook() {
     core::arch::naked_asm!(
+        "lock inc qword ptr [rip + {calls} + 32]",
         "cmp byte ptr [rip + {on}], 0",
         "jne 2f",
+        "lock inc qword ptr [rip + {offs} + 32]",
         "xor ecx, ecx",
         "2:",
         "jmp qword ptr [rip + {original}]",
         on = sym DOF,
         original = sym DOF_FOCUS,
+        calls = sym CALLS,
+        offs = sym OFFS,
     )
 }
 
@@ -214,14 +251,18 @@ extern "C" fn dof_focus_hook() {
 #[unsafe(naked)]
 extern "C" fn dof_bokeh_gate_hook() {
     core::arch::naked_asm!(
+        "lock inc qword ptr [rip + {calls} + 40]",
         "cmp byte ptr [rip + {on}], 0",
         "jne 2f",
+        "lock inc qword ptr [rip + {offs} + 40]",
         "xor eax, eax",
         "ret",
         "2:",
         "jmp qword ptr [rip + {original}]",
         on = sym DOF,
         original = sym DOF_BOKEH_GATE,
+        calls = sym CALLS,
+        offs = sym OFFS,
     )
 }
 
@@ -229,14 +270,18 @@ extern "C" fn dof_bokeh_gate_hook() {
 #[unsafe(naked)]
 extern "C" fn dof_focus_gate_hook() {
     core::arch::naked_asm!(
+        "lock inc qword ptr [rip + {calls} + 48]",
         "cmp byte ptr [rip + {on}], 0",
         "jne 2f",
+        "lock inc qword ptr [rip + {offs} + 48]",
         "xor eax, eax",
         "ret",
         "2:",
         "jmp qword ptr [rip + {original}]",
         on = sym DOF,
         original = sym DOF_FOCUS_GATE,
+        calls = sym CALLS,
+        offs = sym OFFS,
     )
 }
 
