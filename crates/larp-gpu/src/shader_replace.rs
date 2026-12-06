@@ -757,6 +757,11 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     Some(&file.path)
 }
 
+/// Whether the folder has a usable replacement for program `hash` of `stage`.
+pub fn has(hash: &str, stage: &str) -> bool {
+    file(hash, stage).is_some()
+}
+
 /// Program `hash` of `stage` does not translate: said if the folder has a
 /// replacement for it, which then is not used.
 pub fn untranslated(hash: &str, stage: &str) {

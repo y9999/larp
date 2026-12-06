@@ -74,6 +74,9 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_MOUSE_CAMERA` | `direct`, `1`, `native` / `stick`, `0`, `off` | `direct` (when MnK is on) | Direct 1:1 mouse camera (no stick deadzone/smoothing, automatic fallback in menus/wheels/non-1.0.2.1 builds), ported from Darner. Set to `stick` or `0` to restore right-stick mouse emulation; `LARP_MOUSE_CAMERA_SENS` sets radians per mouse count (default `0.0015`). |
 | `LARP_MAP_MOUSE` | `0` to disable | on (mouse & keyboard) | Mouse on the world map: click = waypoint, drag = pan, wheel = zoom, right click = back. |
 | `LARP_FIRST_PERSON` | `0`, `1` | `0` | The title's own first-person view (also the `F10` `first_person` row and `F7` in game). Game build 1.0.2.1 only. |
+| `LARP_COMPOSITE_VIGNETTE` | `0`, `1`, `off`, `on` | `1` (`on`) | *Experimental.* `0` turns the vignette of the final picture off; that pass then uses its translation instead of the faster replacement shader (also the `F10` `composite_vignette` row). Applies at the next start. Ported from Darner. |
+| `LARP_AIM_VIGNETTE` | `0`, `1`, `off`, `on` | `1` (`on`) | *Experimental.* `0` turns off the darker vignette, and the exposure shift, when aiming or moving fast (also the `F10` `aim_vignette` row). Applies at the next start. Game build 1.0.2.1 only. Ported from Darner. |
+| `LARP_DARK_EDGES` | `0`, `1`, `off`, `on` | `1` (`on`) | *Experimental, partial.* `0` turns off the darker top, bottom and sides of the picture; as with `LARP_VIGNETTE=0`, the final pass then uses its translation instead of the faster replacement shader (also the `F10` `dark_edges` row). Applies at the next start. About half of the composite variants keep them, so square blocks can show; set it back to `1` if they do. Ported from Darner. |
 
 ### Mods, AMD Workarounds, Performance & Diagnostics
 | Variable | Values | Default | Description |

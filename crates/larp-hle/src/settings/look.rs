@@ -91,10 +91,9 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "renodx_flare",
                     "renodx_vanilla_color",
                     "renodx_ui_scale",
-                    "vignette",
-                    "depth_of_field",
                 ],
             ),
+            ("look.section.effects", &["vignette", "depth_of_field", "composite_vignette", "aim_vignette", "dark_edges"]),
             ("look.section.language", &["language"]),
             ("look.section.output", &["+stretch"]),
             ("look.section.menu", &["*style", "*see", "*text", "*restart"]),
@@ -1706,6 +1705,26 @@ mod tests {
                 .iter()
                 .any(|(_, items)| items.contains(&"*keyboard_driving"))
         );
+    fn every_key_of_the_layout_is_a_picture_option_or_a_row_of_its_own() {
+        use larp_game::settings::{Page, SETTINGS};
+        for (tab, sections) in LAYOUT {
+            // (a title with no text would show its key)
+            assert!(larp_core::i18n::lookup(tab).is_some(), "{tab}");
+            for (section, keys) in *sections {
+                assert!(larp_core::i18n::lookup(section).is_some(), "{tab}: {section}");
+                for key in *keys {
+                    if key.starts_with('*') {
+                        continue;
+                    }
+                    if let Some(start) = key.strip_prefix('+') {
+                        assert!(super::super::extra::start(start).is_some(), "{tab} {section}: {key}");
+                    } else {
+                        let def = SETTINGS.iter().find(|s| s.key == *key);
+                        assert!(def.is_some_and(|s| s.page == Page::Picture), "{tab} {section}: {key}");
+                    }
+                }
+            }
+        }
     }
 
     fn sample(ask_reset: bool) -> View {

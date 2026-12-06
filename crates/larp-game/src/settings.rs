@@ -76,6 +76,9 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
+    /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
+    /// title's own look).
+    ScreenEffect(ScreenEffect),
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -119,6 +122,7 @@ impl Target {
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
+            Target::ScreenEffect(_) => Some("on"),
         }
     }
 
@@ -153,9 +157,24 @@ impl Target {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::ScreenEffect(_)
             | Target::Language => false,
         }
     }
+}
+
+/// One of the title's screen effects the layer can leave out ([`Target::ScreenEffect`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenEffect {
+    /// Depth of field: the circle of confusion made 0 (`larp_gpu::shader_cache`).
+    DepthOfField,
+    /// The vignette of the final composite (`larp_gpu::shader_cache`).
+    Vignette,
+    /// The darker vignette when aiming or moving fast (`apps/larp` `hooks::aim_vignette`).
+    AimVignette,
+    /// The screen gradient behind the dark screen edges, in the composite and the
+    /// local-exposure grid (`larp_gpu::shader_cache`).
+    DarkEdges,
 }
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
@@ -726,6 +745,36 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_FIRST_PERSON"),
     },
     Setting {
+        key: "composite_vignette",
+        page: Page::Picture,
+        label: "Vignette (final pass)",
+        about: "Experimental. Off: the vignette of the final composite is left out of its shader (the pass runs a little slower). Applies at the next start. Ported from Darner via larp PR #591.",
+        target: Target::ScreenEffect(ScreenEffect::Vignette),
+        choices: SWITCH,
+        when: When::Start("the title's shaders are translated with it once, at start"),
+        env: Some("LARP_COMPOSITE_VIGNETTE"),
+    },
+    Setting {
+        key: "aim_vignette",
+        page: Page::Picture,
+        label: "Aim and speed vignette",
+        about: "Experimental, game build 1.0.2.1 only. Off: no dark vignette when aiming or moving fast; the exposure then stays as it is too.",
+        target: Target::ScreenEffect(ScreenEffect::AimVignette),
+        choices: SWITCH,
+        when: When::Start("the title's code is patched for it once, before it runs"),
+        env: Some("LARP_AIM_VIGNETTE"),
+    },
+    Setting {
+        key: "dark_edges",
+        page: Page::Picture,
+        label: "Dark screen edges",
+        about: "Experimental, partial: if square blocks show, turn it back on. Off: the top, bottom and sides are not darkened.",
+        target: Target::ScreenEffect(ScreenEffect::DarkEdges),
+        choices: SWITCH,
+        when: When::Start("the title's shaders are translated with it once, at start"),
+        env: Some("LARP_DARK_EDGES"),
+    },
+    Setting {
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
@@ -904,3 +953,62 @@ pub const SETTINGS: &[Setting] = &[
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     untested("manual_mip_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lines of at most `width` columns the classic panel wraps a help text into
+    /// (`larp_hle` `settings::menu` `wrap`, for words that fit a line).
+    fn lines(text: &str, width: usize) -> usize {
+        let mut lines = 1;
+        let mut col = 0;
+        for word in text.split_whitespace() {
+            let w = larp_core::i18n::display_width(word);
+            if col > 0 && col + 1 + w <= width {
+                col += 1 + w;
+            } else {
+                if col > 0 {
+                    lines += 1;
+                }
+                col = w;
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn every_key_is_in_the_table_once() {
+        // (the settings file's values are found by key, and the environment's by name)
+        for (n, s) in SETTINGS.iter().enumerate() {
+            assert!(SETTINGS[n + 1..].iter().all(|o| o.key != s.key), "{}", s.key);
+            if let Some(env) = s.env {
+                assert!(SETTINGS[n + 1..].iter().all(|o| o.env != Some(env)), "{env}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_screen_effects_keep_the_titles_look_unless_asked() {
+        let keys = ["depth_of_field", "vignette", "aim_vignette", "dark_edges"];
+        for key in keys {
+            let s = SETTINGS.iter().find(|s| s.key == key).expect(key);
+            assert!(matches!(s.target, Target::ScreenEffect(_)), "{key}");
+            assert_eq!(s.page, Page::Picture, "{key}");
+            assert_eq!(s.choices, SWITCH, "{key}");
+            assert_eq!(s.target.layer_default(), Some("on"), "{key}");
+            assert!(!s.target.in_block(), "{key}");
+            assert!(matches!(s.when, When::Start(_)), "{key}");
+            assert_eq!(s.env, Some(format!("LARP_{}", key.to_ascii_uppercase()).as_str()), "{key}");
+            assert!(s.about.starts_with("Experimental"), "{key}");
+            // The classic panel shows two rows of 74 columns of it.
+            assert!(lines(s.about, 74) <= 2, "{key}: {}", s.about);
+        }
+        // They follow the first-person row, in this order.
+        let at = |key: &str| SETTINGS.iter().position(|s| s.key == key).unwrap();
+        let first = at("first_person");
+        for (n, key) in keys.iter().enumerate() {
+            assert_eq!(at(key), first + 1 + n, "{key}");
+        }
+    }
+}
