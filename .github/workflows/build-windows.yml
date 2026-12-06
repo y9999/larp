@@ -2,7 +2,7 @@ name: Build larp.exe (Windows, NVIDIA)
 
 on:
   push:
-    branches: [renodx-hdr, renodx-extras, postfx-toggles]
+    branches: [renodx-hdr, renodx-extras, postfx-toggles, all-in-one]
   workflow_dispatch:
 
 jobs:
