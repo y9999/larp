@@ -1573,6 +1573,12 @@ fn card_clock_line(frames: f64, ms: f64) -> f64 {
          the other queue: the graphics queue {graphics:.1} ms, the compute queue {compute:.1} ms",
         busy
     );
+    // One line in a release log too, beside the frame line: whether the
+    // card or the processor holds the frame rate.
+    tracing::info!(
+        "card: about {busy:.0}% busy; per frame {idle:.1} ms with nothing of ours queued ({behind:.1} ms of it while \
+         the submitting thread was working), the submitting thread waited for the card {stood:.1} ms"
+    );
     busy
 }
 
