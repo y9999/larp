@@ -5,7 +5,7 @@
 //! Ported from Darner (`host/hdr.rs`, GPL-3.0-or-later).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
@@ -32,18 +32,44 @@ pub fn hdr_active() -> bool {
     HDR_ACTIVE.load(Ordering::Relaxed)
 }
 
+/// The paper white the environment asks for (`LARP_HDR_PAPER_WHITE`, else an explicit
+/// RenoDX one), or the default 150 nits.
+fn env_paper_white() -> f32 {
+    std::env::var("LARP_HDR_PAPER_WHITE")
+        .or_else(|_| std::env::var("LARP_RENODX_PAPER_WHITE"))
+        .or_else(|_| std::env::var("DARNER_HDR_PAPER_WHITE"))
+        .or_else(|_| std::env::var("DARNER_RENODX_PAPER_WHITE"))
+        .ok()
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(150.0)
+        .clamp(80.0, 500.0)
+}
+
+fn paper_white_cell() -> &'static AtomicU32 {
+    static NITS: OnceLock<AtomicU32> = OnceLock::new();
+    NITS.get_or_init(|| AtomicU32::new(env_paper_white().to_bits()))
+}
+
 /// SDR UI paper white brightness in nits on an HDR10 output (`LARP_HDR_PAPER_WHITE`, 80..=500, default 150).
 pub fn paper_white() -> f32 {
-    static NITS: OnceLock<f32> = OnceLock::new();
-    *NITS.get_or_init(|| {
-        std::env::var("LARP_HDR_PAPER_WHITE")
-            .or_else(|_| std::env::var("DARNER_HDR_PAPER_WHITE"))
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite())
-            .unwrap_or(150.0)
-            .clamp(80.0, 500.0)
-    })
+    f32::from_bits(paper_white_cell().load(Ordering::Relaxed))
+}
+
+/// Updates SDR/UI paper white brightness in nits live from settings.
+pub fn set_paper_white(nits: f32) {
+    let clamped = if nits.is_finite() { nits.clamp(80.0, 500.0) } else { 150.0 };
+    paper_white_cell().store(clamped.to_bits(), Ordering::Relaxed);
+}
+
+/// Puts the SDR/UI paper white back to what the environment asks for (default 150 nits).
+pub fn reset_paper_white() {
+    paper_white_cell().store(env_paper_white().to_bits(), Ordering::Relaxed);
+}
+
+/// Peak luminance reported for the active HDR display, or `1000.0` nits.
+pub fn max_nits() -> f32 {
+    display_info().map_or(1000.0, |i| i[1]).clamp(200.0, 10_000.0)
 }
 
 fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
