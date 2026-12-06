@@ -990,7 +990,7 @@ mod tests {
 
     #[test]
     fn the_screen_effects_keep_the_titles_look_unless_asked() {
-        let keys = ["depth_of_field", "vignette", "aim_vignette", "dark_edges"];
+        let keys = ["composite_vignette", "aim_vignette", "dark_edges"];
         for key in keys {
             let s = SETTINGS.iter().find(|s| s.key == key).expect(key);
             assert!(matches!(s.target, Target::ScreenEffect(_)), "{key}");
