@@ -785,8 +785,6 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::RenoDxUiScale
             | Target::Vignette
             | Target::DepthOfField
-        | Target::Vignette
-        | Target::DepthOfField
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -848,8 +846,6 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::RenoDxUiScale
             | Target::Vignette
             | Target::DepthOfField
-        | Target::Vignette
-        | Target::DepthOfField
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
