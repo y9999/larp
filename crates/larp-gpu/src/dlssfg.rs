@@ -95,7 +95,7 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16B16A
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 use windows::core::Interface;
 
-use crate::dlss::{Map, Params, succeeded};
+use crate::dlss::{Map, Params, init_result_text, result_text, succeeded};
 use crate::host::{Host, HostList, transition};
 use crate::object::This;
 
@@ -411,7 +411,10 @@ fn available_dlss() -> Result<u32, String> {
     // SAFETY: the core's export; it writes the map's pointer.
     let result = unsafe { (ngx.capability)(&mut caps) };
     if !succeeded(result) || caps.is_null() {
-        return Err(format!("NGX gave no capability parameters ({result:#x})"));
+        return Err(format!(
+            "NGX gave no capability parameters ({})",
+            result_text(result)
+        ));
     }
     let map = Map { params: caps, layout: ngx.layout };
     let available = map.get_i32(c"FrameGeneration.Available");
@@ -427,7 +430,8 @@ fn available_dlss() -> Result<u32, String> {
     if available != Some(1) {
         return Err(format!(
             "frame generation is not available (FrameGeneration.Available {available:?}, FeatureInitResult \
-             {init_result:?}; the model nvngx_dlssg.dll is looked for in the model folder LARP_DLSS_PATH)"
+             {}; the model nvngx_dlssg.dll is looked for in the model folder LARP_DLSS_PATH)",
+            init_result_text(init_result)
         ));
     }
     Ok(most.unwrap_or(1).clamp(1, MOST_GENERATED))
@@ -851,7 +855,7 @@ impl Drop for NgxFeature {
         unsafe {
             let result = (ngx.release)(self.handle as *mut c_void);
             if !succeeded(result) {
-                tracing::warn!(result = format_args!("{result:#x}"), "DLSS frame generation: the feature could not be released");
+                tracing::warn!(result = %result_text(result), "DLSS frame generation: the feature could not be released");
             }
             (ngx.destroy)(self.params as *mut Params);
         }
@@ -1268,7 +1272,7 @@ fn make_ngx(list: &ID3D12GraphicsCommandList, picture: (u32, u32, i32), render: 
     // SAFETY: the export; it writes the map's pointer.
     let result = unsafe { (ngx.allocate)(&mut params) };
     if !succeeded(result) || params.is_null() {
-        tracing::error!(result = format_args!("{result:#x}"), "DLSS frame generation: no parameter map");
+        tracing::error!(result = %result_text(result), "DLSS frame generation: no parameter map");
         return None;
     }
     let map = Map { params, layout: ngx.layout };
@@ -1287,7 +1291,7 @@ fn make_ngx(list: &ID3D12GraphicsCommandList, picture: (u32, u32, i32), render: 
         // SAFETY: a map from `allocate`.
         unsafe { (ngx.destroy)(params) };
         tracing::error!(
-            result = format_args!("{result:#x}"),
+            result = %result_text(result),
             picture = format_args!("{}x{} format {}", picture.0, picture.1, picture.2),
             render = format_args!("{}x{}", render[0], render[1]),
             "DLSS frame generation: the feature could not be made; the title's frames are presented as they are"
@@ -1389,6 +1393,21 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     // SAFETY: an open list of ours, a live feature and its map; the
     // matrices the map points to live until the call returns.
     unsafe { (ngx.evaluate)(list.as_raw(), e.feature.handle as *const c_void, map.params, std::ptr::null()) }
+}
+
+/// Why a generation failed where NGX's evaluation returned the failure
+/// `result`.
+fn evaluation_failure(result: u32) -> String {
+    format!("an evaluation returned {}", result_text(result))
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_evaluation_names_its_result() {
+    assert!(
+        evaluation_failure(0xBAD0_0005)
+            .starts_with("an evaluation returned 0xbad00005 (InvalidParameter: ")
+    );
 }
 
 /// A plane the title lays over its picture (a title texture's host copy)
@@ -1521,7 +1540,7 @@ pub(crate) fn present(
         p.step = now.duration_since(last);
         // Half the last step and half the one before: one long frame does
         // not double the next frame's steps.
-        let step = p.step.clamp(Duration::from_millis(4), Duration::from_millis(100));
+        let step = clamp_step(p.step);
         p.interval = (p.interval + step) / 2;
     }
     let inputs = held(&SUBMITTED).take();
@@ -1659,7 +1678,7 @@ pub(crate) fn present(
                         for index in 1..=each {
                             let result = evaluate(list, &evaluation, index);
                             if !succeeded(result) {
-                                failure = Some(format!("an evaluation returned {result:#x}"));
+                                failure = Some(evaluation_failure(result));
                                 break;
                             }
                         }
@@ -1820,6 +1839,23 @@ fn pace_from_made() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_FG_PACE_MADE").map_or(true, |v| v.trim() != "0"))
 }
 
+/// Clamps a measured title frame step before smoothing into `Presenting::interval`.
+fn clamp_step(step: Duration) -> Duration {
+    step.clamp(Duration::from_millis(4), Duration::from_millis(160))
+}
+
+/// Maximum fence-wait / schedule-shift budget for `pacer()`'s anchor.
+///
+/// `present()` queues `Shown::Kept` at `interval * each / (each + 1)` after the
+/// title's present, and `pacer()` adds the anchor shift to every waiting entry.
+/// Capping the shift at `interval / (each + 1)` minus a small margin keeps
+/// `Kept` strictly ahead of the next title present at 2x, 3x, and 4x.
+fn anchor_wait_cap(interval: Duration, each: u32) -> Duration {
+    let slot = interval / (each.max(1) + 1);
+    let margin = Duration::from_millis(1).min(slot / 4);
+    slot.saturating_sub(margin)
+}
+
 /// The thread that shows the pictures that wait, each at its time.
 fn pacer() {
     crate::host::frame_thread();
@@ -1829,16 +1865,18 @@ fn pacer() {
         // The first generated picture not yet made: once the card has made
         // it, the pictures that wait move by the time that took, so that
         // each follows the one before by a whole step. Looked at every half
-        // millisecond; at most a quarter of the title's frame time is
-        // waited for or added, so the title's own picture stays ahead of
-        // its next present.
+        // millisecond; waited for and shifted by at most `anchor_wait_cap`
+        // (`interval / (each + 1) - margin`), so the title's own picture
+        // (`Kept`, queued at `interval * each / (each + 1)`) always stays
+        // strictly ahead of its next present across 2x, 3x, and 4x.
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
             // SAFETY: our fence.
             let made = unsafe { p.fence.GetCompletedValue() } >= value;
             let took = since.elapsed();
-            let most = p.interval / 4;
+            let each = (p.waiting.len() as u32).max(generated_each()).max(1);
+            let most = anchor_wait_cap(p.interval, each);
             if made || took >= most {
                 p.anchor = None;
                 let shift = took.min(most);
@@ -2069,5 +2107,46 @@ impl ForStreamline {
             motion_vectors_jittered: abi::boolean(self.vectors_jittered),
             min_relative_linear_depth_object_separation: 40.0,
         }
+    }
+}
+
+#[cfg(test)]
+mod pacing_tests {
+    use super::{Duration, anchor_wait_cap, clamp_step};
+
+    #[test]
+    fn clamp_step_bounds_low_fps_and_spikes() {
+        assert_eq!(clamp_step(Duration::from_millis(1)), Duration::from_millis(4));
+        assert_eq!(clamp_step(Duration::from_micros(33_333)), Duration::from_micros(33_333));
+        assert_eq!(clamp_step(Duration::from_micros(66_667)), Duration::from_micros(66_667));
+        assert_eq!(clamp_step(Duration::from_millis(120)), Duration::from_millis(120));
+        assert_eq!(clamp_step(Duration::from_millis(250)), Duration::from_millis(160));
+    }
+
+    #[test]
+    fn anchor_wait_cap_keeps_kept_before_next_present() {
+        // 15 FPS (~66.7 ms), 30 FPS (~33.3 ms), 60 FPS (~16.7 ms), and clamped 160 ms.
+        for interval in [
+            Duration::from_micros(16_667),
+            Duration::from_micros(33_333),
+            Duration::from_micros(66_667),
+            Duration::from_millis(160),
+        ] {
+            for each in 1..=3 {
+                let step = interval / (each + 1);
+                let cap = anchor_wait_cap(interval, each);
+                let kept_at = step * each + cap;
+                assert!(
+                    kept_at < interval,
+                    "each={each} interval={interval:?}: kept_at={kept_at:?} must stay < interval"
+                );
+                assert!(cap > Duration::ZERO, "each={each} interval={interval:?}: cap must be positive");
+            }
+        }
+        // Verify concrete 2x caps at 15 FPS and 30 FPS (slot - 1 ms margin).
+        assert_eq!(anchor_wait_cap(Duration::from_millis(66), 1), Duration::from_millis(32));
+        assert_eq!(anchor_wait_cap(Duration::from_millis(34), 1), Duration::from_millis(16));
+        // At 4x (each=3), cap stays below 1/4 interval so 4x never overflows the next present.
+        assert_eq!(anchor_wait_cap(Duration::from_millis(64), 3), Duration::from_millis(15));
     }
 }
