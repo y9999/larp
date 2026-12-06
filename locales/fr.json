@@ -175,6 +175,8 @@
     "pool.streamed": "textures streamées",
     "pool.textures": "objets texture",
     "pool.upload": "envoi / staging",
+    "setting.hdr_ui_paper_white.about": "Luminosité de l'interface (HUD, menus, carte) en nits en sortie HDR10. Le blanc de la scène est RenoDX Paper White.",
+    "setting.hdr_ui_paper_white.label": "Luminosité de l'interface HDR",
     "setting.alpha_transmission.about": "Qualité de la lumière traversant les surfaces fines (feuilles, tissu).",
     "setting.alpha_transmission.label": "Lumière surfaces fines",
     "setting.async_compute_enabled.about": "Autorise le titre à utiliser sa file de calcul asynchrone.",

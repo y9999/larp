@@ -4870,7 +4870,7 @@ impl State {
         };
         match role {
             crate::renodx::Role::BakeAcesLut => {
-                if crate::renodx::mode() == crate::renodx::Mode::Off {
+                if !crate::renodx::active() {
                     crate::renodx::bake_while_off();
                     return false;
                 }

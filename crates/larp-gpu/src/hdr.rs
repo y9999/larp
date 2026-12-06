@@ -32,13 +32,11 @@ pub fn hdr_active() -> bool {
     HDR_ACTIVE.load(Ordering::Relaxed)
 }
 
-/// The paper white the environment asks for (`LARP_HDR_PAPER_WHITE`, else an explicit
-/// RenoDX one), or the default 150 nits.
+/// The interface paper white the environment asks for (`LARP_HDR_PAPER_WHITE`), or the
+/// default 150 nits. The scene's (RenoDX Paper White) is set apart in `crate::renodx`.
 fn env_paper_white() -> f32 {
     std::env::var("LARP_HDR_PAPER_WHITE")
-        .or_else(|_| std::env::var("LARP_RENODX_PAPER_WHITE"))
         .or_else(|_| std::env::var("DARNER_HDR_PAPER_WHITE"))
-        .or_else(|_| std::env::var("DARNER_RENODX_PAPER_WHITE"))
         .ok()
         .and_then(|s| s.trim().parse::<f32>().ok())
         .filter(|v| v.is_finite())

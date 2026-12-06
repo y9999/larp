@@ -45,10 +45,10 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_EXPOSURE` | `-2.0` .. `+2.0` | `0.0` | Live brightness offset in EV (also adjustable live in the `F10` menu). |
 | `LARP_HDR` | `0`, `1` | `0` | Enables native HDR10 (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`) when Windows HDR is on. |
 | `LARP_HDR_MAX_NITS` | `200..10000` | EDID | Overrides display peak luminance reported to the title in HDR10 mode. |
-| `LARP_HDR_PAPER_WHITE` | `80..500` | `150` | SDR HUD / UI brightness in nits when `LARP_HDR=1`. |
+| `LARP_HDR_PAPER_WHITE` | `80..500` | `150` | SDR HUD / UI brightness in nits when `LARP_HDR=1` (also the `F10` `hdr_ui_paper_white` row). Independent of `LARP_RENODX_PAPER_WHITE`. |
 | `LARP_RENODX` | `off`, `renodrt`, `dice`, `hermite` | `off` | RenoDX HDR tone mapper on HDR10 displays (`CS_BakeACES` LUT + blit pass). |
 | `LARP_RENODX_PEAK` | `auto`, `200..10000` | `auto` | Peak display luminance in nits (`auto` uses `LARP_HDR_MAX_NITS`). |
-| `LARP_RENODX_PAPER_WHITE` | `80..500` | `203` | Diffuse white reference level in nits for RenoDX. |
+| `LARP_RENODX_PAPER_WHITE` | `80..500` | `203` | Diffuse white reference level in nits for the RenoDX scene. Does not change the interface (`LARP_HDR_PAPER_WHITE`). |
 | `LARP_RENODX_EXPOSURE` / `CONTRAST` / `SHADOWS` / `HIGHLIGHTS` / `SATURATION` / `BLOWOUT` / `FLARE` | floats | `0.0` / `1.0` / `0.25` / `0.0` | Fine-grained RenoDX HDR grading parameters (all adjustable live in the `F10` menu). |
 | `LARP_MFG_UNLOCKER` | `0`, `1` | `0` | Loads `winmm.dll` from `mfg\` before D3D12/NGX init to unlock DLSS Frame Gen on RTX 30-series GPUs. |
 | `LARP_MFG_UNLOCKER_DLL` | `<path>` | unset | Explicit path to MFGUnlocker `winmm.dll`. |

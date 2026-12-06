@@ -47,6 +47,9 @@ pub enum Target {
     RenoDx,
     RenoDxPeak,
     RenoDxPaperWhite,
+    /// Brightness of the interface plane (HUD, menus, map) in nits on an HDR10
+    /// output (`larp_gpu::hdr::set_paper_white`), apart from the scene.
+    HdrUiPaperWhite,
     RenoDxExposure,
     RenoDxContrast,
     RenoDxShadows,
@@ -93,6 +96,7 @@ impl Target {
             Target::RenoDx => Some("off"),
             Target::RenoDxPeak => Some("auto"),
             Target::RenoDxPaperWhite => Some("203 nits"),
+            Target::HdrUiPaperWhite => Some("150 nits"),
             Target::RenoDxExposure => Some("0.0 EV"),
             Target::RenoDxContrast => Some("1.0"),
             Target::RenoDxShadows => Some("1.0"),
@@ -125,6 +129,7 @@ impl Target {
             | Target::RenoDx
             | Target::RenoDxPeak
             | Target::RenoDxPaperWhite
+            | Target::HdrUiPaperWhite
             | Target::RenoDxExposure
             | Target::RenoDxContrast
             | Target::RenoDxShadows
@@ -420,7 +425,11 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[
             c("auto", 0.0),
             c("400", 400.0),
+            c("450", 450.0),
+            c("500", 500.0),
             c("600", 600.0),
+            c("700", 700.0),
+            c("800", 800.0),
             c("1000", 1000.0),
             c("1200", 1200.0),
             c("1400", 1400.0),
@@ -448,6 +457,25 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_RENODX_PAPER_WHITE"),
+    },
+    Setting {
+        key: "hdr_ui_paper_white",
+        page: Page::Picture,
+        label: "HDR UI Brightness",
+        about: "Brightness of the interface (HUD, menus, map) in nits on an HDR10 output. The scene's white is RenoDX Paper White.",
+        target: Target::HdrUiPaperWhite,
+        choices: &[
+            c("80", 80.0),
+            c("100", 100.0),
+            c("150", 150.0),
+            c("203", 203.0),
+            c("250", 250.0),
+            c("300", 300.0),
+            c("400", 400.0),
+            c("500", 500.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_HDR_PAPER_WHITE"),
     },
     Setting {
         key: "renodx_exposure",

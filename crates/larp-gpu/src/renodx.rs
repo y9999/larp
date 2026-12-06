@@ -93,10 +93,6 @@ struct LiveConfig {
 
 static CONFIG: OnceLock<LiveConfig> = OnceLock::new();
 static CONFIG_GEN: AtomicU64 = AtomicU64::new(1);
-/// Whether the user chose a RenoDX paper white (its environment variable or the F10 row).
-/// Only then, or with RenoDX on, does it drive the HDR output's paper white.
-static PAPER_WHITE_SET: AtomicBool = AtomicBool::new(false);
-
 fn env_reno_paper_white() -> Option<String> {
     env_any("LARP_RENODX_PAPER_WHITE", "DARNER_RENODX_PAPER_WHITE")
 }
@@ -128,9 +124,6 @@ fn env_any(larp_name: &str, darner_name: &str) -> Option<String> {
 
 fn config() -> &'static LiveConfig {
     CONFIG.get_or_init(|| {
-        if env_reno_paper_white().is_some() {
-            PAPER_WHITE_SET.store(true, Ordering::Relaxed);
-        }
         let mode = env_any("LARP_RENODX", "DARNER_RENODX").map_or(Mode::Off, |v| Mode::from_str(&v));
         LiveConfig {
             mode: AtomicU32::new(mode as u32),
@@ -216,7 +209,7 @@ fn config() -> &'static LiveConfig {
 /// Whether the `PS_BlitHDRACES` hook has anything to do: RenoDX on, or a LUT still
 /// to put back after switching it off. Off and settled, the draw is left alone (no probing).
 pub(crate) fn blit_wanted() -> bool {
-    if mode() != Mode::Off {
+    if active() {
         return true;
     }
     let cur_gen = CONFIG_GEN.load(Ordering::Relaxed);
@@ -226,7 +219,13 @@ pub(crate) fn blit_wanted() -> bool {
         .is_some_and(|s| s.baked_gen != cur_gen)
 }
 
-/// The title baked its ACES LUT while RenoDX is off: the LUT is the title's own again, so
+/// RenoDX is on and the output is HDR10: only then is the title's LUT rewritten.
+/// On an SDR output the title's own LUT and blit are left alone.
+pub(crate) fn active() -> bool {
+    mode() != Mode::Off && crate::hdr::hdr_active()
+}
+
+/// The title baked its ACES LUT while RenoDX is off (or the output is not HDR10): the LUT is the title's own again, so
 /// nothing is backed up or copied, and any state kept from before is dropped.
 pub(crate) fn bake_while_off() {
     *LUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -250,17 +249,6 @@ pub fn ask_mode(mode: Option<u32>) {
     let val = mode.unwrap_or(0).min(3);
     config().mode.store(val, Ordering::Relaxed);
     CONFIG_GEN.fetch_add(1, Ordering::Relaxed);
-    sync_paper_white();
-}
-
-/// Hands the RenoDX paper white to the HDR output only while RenoDX is on or the user
-/// set one; otherwise the HDR output keeps its own (`LARP_HDR_PAPER_WHITE`, default 150).
-fn sync_paper_white() {
-    if mode() != Mode::Off || PAPER_WHITE_SET.load(Ordering::Relaxed) {
-        crate::hdr::set_paper_white(f32::from_bits(config().paper_white.load(Ordering::Relaxed)));
-    } else {
-        crate::hdr::reset_paper_white();
-    }
 }
 
 pub fn ask_peak(nits: f64) {
@@ -272,17 +260,15 @@ pub fn ask_peak(nits: f64) {
     bump(&config().peak, val);
 }
 
-/// `None`: the F10 row left at its default.
+/// The scene's diffuse white in nits; `None`: the F10 row left at its default.
+/// It does not touch the interface's brightness (`HdrUiPaperWhite`, `crate::hdr`).
 pub fn ask_paper_white(nits: Option<f64>) {
-    let env = env_reno_paper_white();
     let val = match nits {
         Some(n) if n.is_finite() => (n as f32).clamp(80.0, 500.0),
         Some(_) => 203.0,
-        None => parse_f32(env.as_deref(), 203.0, 80.0, 500.0),
+        None => parse_f32(env_reno_paper_white().as_deref(), 203.0, 80.0, 500.0),
     };
-    PAPER_WHITE_SET.store(nits.is_some() || env.is_some(), Ordering::Relaxed);
     bump(&config().paper_white, val);
-    sync_paper_white();
 }
 
 pub fn ask_exposure(ev: f64) {

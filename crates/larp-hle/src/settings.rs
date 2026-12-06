@@ -242,6 +242,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => t.parse::<f64>().ok().filter(|v| *v >= 0.0 && *v <= 10000.0),
         },
         Target::RenoDxPaperWhite => text.trim().parse::<f64>().ok().filter(|v| (50.0..=1000.0).contains(v)),
+        Target::HdrUiPaperWhite => text.trim().parse::<f64>().ok().filter(|v| (80.0..=500.0).contains(v)),
         Target::RenoDxExposure => text.trim().parse::<f64>().ok().filter(|v| (-4.0..=4.0).contains(v)),
         Target::RenoDxContrast | Target::RenoDxShadows | Target::RenoDxHighlights | Target::RenoDxSaturation => {
             text.trim().parse::<f64>().ok().filter(|v| (0.0..=2.0).contains(v))
@@ -315,6 +316,10 @@ fn ours(target: Target, value: Option<f64>) {
         Target::RenoDx => larp_gpu::renodx::ask_mode(value.map(|v| v as u32)),
         Target::RenoDxPeak => larp_gpu::renodx::ask_peak(value.unwrap_or(0.0)),
         Target::RenoDxPaperWhite => larp_gpu::renodx::ask_paper_white(value),
+        Target::HdrUiPaperWhite => match value {
+            Some(nits) => larp_gpu::hdr::set_paper_white(nits as f32),
+            None => larp_gpu::hdr::reset_paper_white(),
+        },
         Target::RenoDxExposure => larp_gpu::renodx::ask_exposure(value.unwrap_or(0.0)),
         Target::RenoDxContrast => larp_gpu::renodx::ask_contrast(value.unwrap_or(1.0)),
         Target::RenoDxShadows => larp_gpu::renodx::ask_shadows(value.unwrap_or(1.0)),
@@ -379,6 +384,7 @@ fn ours_status(target: Target) -> String {
         Target::RenoDx => larp_gpu::renodx::status(),
         Target::RenoDxPeak
         | Target::RenoDxPaperWhite
+        | Target::HdrUiPaperWhite
         | Target::RenoDxExposure
         | Target::RenoDxContrast
         | Target::RenoDxShadows
@@ -746,6 +752,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::RenoDx
             | Target::RenoDxPeak
             | Target::RenoDxPaperWhite
+            | Target::HdrUiPaperWhite
+        | Target::HdrUiPaperWhite
             | Target::RenoDxExposure
             | Target::RenoDxContrast
             | Target::RenoDxShadows
@@ -803,6 +811,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::RenoDx
             | Target::RenoDxPeak
             | Target::RenoDxPaperWhite
+            | Target::HdrUiPaperWhite
+        | Target::HdrUiPaperWhite
             | Target::RenoDxExposure
             | Target::RenoDxContrast
             | Target::RenoDxShadows

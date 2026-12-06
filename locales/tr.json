@@ -175,6 +175,8 @@
     "pool.streamed": "akış dokuları",
     "pool.textures": "doku nesneleri",
     "pool.upload": "yükleme/geçici",
+    "setting.hdr_ui_paper_white.about": "Brightness of the interface (HUD, menus, map) in nits on an HDR10 output. The scene's white is RenoDX Paper White.",
+    "setting.hdr_ui_paper_white.label": "HDR UI Brightness",
     "setting.alpha_transmission.about": "İnce yüzeylerden (yaprak, kumaş) geçen ışık kalitesi.",
     "setting.alpha_transmission.label": "İnce yüzey ışığı",
     "setting.async_compute_enabled.about": "Oyunun eşzamansız hesaplama kuyruğunu kullanmasına izin verir.",
