@@ -945,11 +945,37 @@ pub(crate) fn after_bake_lut(
         (1.0, 1.0)
     };
 
-    let Some(orig_backup) = create_lut_backup(&host_ctx.device, &desc) else {
-        return false;
+    // Reuse the backup and the bake's table of the last bake of this same LUT texture: the
+    // bake can run every frame, and making a 3D texture and a descriptor heap each time
+    // churns the device (thousands of objects a minute, more when RenoDX is toggled).
+    let readable =
+        D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    let kept = {
+        let lut = LUT.lock().unwrap_or_else(|e| e.into_inner());
+        lut.as_ref()
+            .filter(|s| {
+                s.host_res.as_raw() == host_res.as_raw()
+                    && s.desc.Width == desc.Width
+                    && s.desc.Height == desc.Height
+                    && s.desc.DepthOrArraySize == desc.DepthOrArraySize
+                    && s.desc.MipLevels == desc.MipLevels
+                    && s.desc.Format == desc.Format
+            })
+            .map(|s| (s.orig_backup.clone(), s.uav_heap.clone()))
     };
-    let Some(uav_heap) = create_uav_heap(&host_ctx.device, host_res, &orig_backup, &desc) else {
-        return false;
+    let (orig_backup, uav_heap, backup_before) = match kept {
+        // Left readable (copy source + non-pixel SRV) by the last bake.
+        Some((backup, heap)) => (backup, heap, Some(readable)),
+        None => {
+            let Some(backup) = create_lut_backup(&host_ctx.device, &desc) else {
+                return false;
+            };
+            let Some(heap) = create_uav_heap(&host_ctx.device, host_res, &backup, &desc) else {
+                return false;
+            };
+            // Made in COPY_DEST.
+            (backup, heap, None)
+        }
     };
 
     // Capture the original ACES LUT into `orig_backup` so OFF can restore it instantaneously.
@@ -959,6 +985,9 @@ pub(crate) fn after_bake_lut(
     list.keep(&orig_backup);
     // SAFETY: live resources; orig_backup starts in COPY_DEST and host_res is transitioned around the copy.
     unsafe {
+        if let Some(before) = backup_before {
+            list.list.ResourceBarrier(&[transition(&orig_backup, before, D3D12_RESOURCE_STATE_COPY_DEST)]);
+        }
         record_textures(&list.list, &[lut_to_copy]);
         list.list.CopyResource(&orig_backup, host_res);
         record_textures(&list.list, &[lut_back_uav]);
@@ -966,7 +995,7 @@ pub(crate) fn after_bake_lut(
         list.list.ResourceBarrier(&[transition(
             &orig_backup,
             D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            readable,
         )]);
     }
 
