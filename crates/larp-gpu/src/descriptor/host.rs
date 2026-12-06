@@ -3338,6 +3338,7 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
                     .cast::<D3D12_SAMPLER_DESC>()
                     .read_unaligned()
             };
+            let desc = crate::sampler::tuned(desc);
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             Some((None, 0))
