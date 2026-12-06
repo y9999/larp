@@ -1705,6 +1705,9 @@ mod tests {
                 .iter()
                 .any(|(_, items)| items.contains(&"*keyboard_driving"))
         );
+    }
+
+    #[test]
     fn every_key_of_the_layout_is_a_picture_option_or_a_row_of_its_own() {
         use larp_game::settings::{Page, SETTINGS};
         for (tab, sections) in LAYOUT {
