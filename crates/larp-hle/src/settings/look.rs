@@ -91,6 +91,8 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "renodx_flare",
                     "renodx_vanilla_color",
                     "renodx_ui_scale",
+                    "vignette",
+                    "depth_of_field",
                 ],
             ),
             ("look.section.language", &["language"]),
