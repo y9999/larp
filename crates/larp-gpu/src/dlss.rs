@@ -264,6 +264,12 @@ pub(crate) fn on() -> bool {
     upscaler() != OWN
 }
 
+/// Whether an external PC upscaler (DLSS, FSR, or DittoSR) is enabled and
+/// ready to answer instead of the title's built-in temporal upscaler.
+pub fn external_active() -> bool {
+    NOT_USED.get().is_none() && upscaler_of(asked_for()) != OWN
+}
+
 /// The title's frame reset is about to set its output and render size, the
 /// first thing it makes again: what is asked is taken from here on.
 pub fn resetting() {
@@ -282,7 +288,7 @@ pub fn resetting() {
 /// DLSS or FSR answers in place of the title's own upscaler (for the
 /// detour of its pick): the layer answers the title's FidelityFX path.
 pub fn answers() -> bool {
-    upscaler_of(taken()) != OWN
+    wanted() && NOT_USED.get().is_none() && upscaler_of(taken()) != OWN
 }
 
 /// The render size on the path DLSS or FSR answers for an output of `width` x
@@ -798,10 +804,16 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
     }
 }
 
-/// The model folder (`LARP_DLSS_PATH`), where one is named: NGX looks for
-/// its models there after the program's own folder.
+/// The model folder (`LARP_DLSS_PATH`), or `dlss\` beside `larp.exe` if present:
+/// NGX looks for its models there after the program's own folder.
 pub(crate) fn model_folder() -> Option<String> {
-    folder_of(std::env::var("LARP_DLSS_PATH").ok())
+    folder_of(std::env::var("LARP_DLSS_PATH").ok()).or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join("dlss")))
+            .filter(|d| d.is_dir())
+            .map(|d| d.display().to_string())
+    })
 }
 
 /// The folder a variable of the value `value` names: none where it is not
@@ -827,7 +839,13 @@ unsafe extern "C" fn ngx_log(message: *const u8, _level: u32, _feature: i32) {
     }
     // SAFETY: NGX passes a terminated string, valid for the call.
     let text = unsafe { std::ffi::CStr::from_ptr(message.cast()) };
-    tracing::debug!("NGX: the library says: {}", text.to_string_lossy().trim_end());
+    // This callback is registered only when LARP_DLSS_LOG=1. Keep it at INFO
+    // so an opt-in NGX capture is available in ordinary release builds too;
+    // the release logging cap intentionally filters DEBUG events.
+    tracing::info!(
+        "NGX: the library says: {}",
+        text.to_string_lossy().trim_end()
+    );
 }
 
 /// Which layout the core's parameter maps have: an integer and a float set
@@ -912,7 +930,7 @@ pub fn prepare() -> Result<String, String> {
             std::mem::transmute::<usize, ReleaseFeature>(release),
         )
     };
-    // The model's folder, searched after the program's own.
+    // The model's folder, searched after the program's own (or `dlss\` beside `larp.exe`).
     let model = model_folder();
     // Kept for the run: NGX may look in the folder after init returns.
     let paths: &'static [*const u16] = Box::leak(
@@ -1652,6 +1670,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
             return;
         };
+        crate::cardzones::own(list, "layer: upscaler (DLSS)");
         let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
         let (result, reset) = {
             let _held = lock();

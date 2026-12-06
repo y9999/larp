@@ -59,6 +59,12 @@ pub(super) const STARTS: &[Start] = &[
     },
     Start { key: "ds_triggers", store: Store::Menu, values: OFF_ON, first: Some("LARP_DS_TRIGGERS") },
     Start { key: "mfg_unlocker", store: Store::Menu, values: OFF_ON, first: Some("LARP_MFG_UNLOCKER") },
+    Start {
+        key: "fg_backend",
+        store: Store::Menu,
+        values: &[("ngx", "look.fg_backend.larp"), ("streamline", "Streamline")],
+        first: Some("LARP_FG_BACKEND"),
+    },
     Start { key: "perf_overlay", store: Store::Menu, values: OFF_ON, first: Some("LARP_PERF_OVERLAY") },
     Start { key: "advisor", store: Store::Menu, values: ON_OFF, first: Some("LARP_NO_ADVISOR") },
     Start {
