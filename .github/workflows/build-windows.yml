@@ -1,0 +1,34 @@
+name: Build larp.exe (Windows, NVIDIA)
+
+on:
+  push:
+    branches: [renodx-hdr, renodx-extras]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build larp.exe (release)
+        run: cargo build --release -p larp
+
+      - name: SHA-256 of larp.exe
+        shell: pwsh
+        run: Get-FileHash target\release\larp.exe | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: larp-renodx-hdr
+          path: target/release/larp.exe
+          if-no-files-found: error

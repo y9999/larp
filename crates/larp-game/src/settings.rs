@@ -52,6 +52,10 @@ pub enum Target {
     RenoDxSaturation,
     RenoDxBlowout,
     RenoDxFlare,
+    /// RenoDX: share of the title's own ACES colour (`larp_gpu::renodx`), 0 to 1.
+    RenoDxVanillaColor,
+    /// RenoDX: brightness of the interface against the scene (`larp_gpu::renodx`).
+    RenoDxUiScale,
     HudPlacement,
     HudScale,
     /// The pictures frame generation makes to each of the title's frames
@@ -96,8 +100,10 @@ impl Target {
             Target::RenoDxShadows => Some("1.0"),
             Target::RenoDxHighlights => Some("1.0"),
             Target::RenoDxSaturation => Some("1.0"),
-            Target::RenoDxBlowout => Some("0.25"),
+            Target::RenoDxBlowout => Some("0.0"),
             Target::RenoDxFlare => Some("0.0"),
+            Target::RenoDxVanillaColor => Some("100%"),
+            Target::RenoDxUiScale => Some("100%"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("on"),
@@ -132,6 +138,8 @@ impl Target {
             | Target::RenoDxSaturation
             | Target::RenoDxBlowout
             | Target::RenoDxFlare
+            | Target::RenoDxVanillaColor
+            | Target::RenoDxUiScale
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -592,6 +600,41 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_RENODX_FLARE"),
+    },
+    Setting {
+        key: "renodx_vanilla_color",
+        page: Page::Picture,
+        label: "RenoDX Vanilla Color",
+        about: "Hue and colourfulness taken from the title's own ACES result; the brightness stays RenoDX's.",
+        target: Target::RenoDxVanillaColor,
+        choices: &[
+            c("0%", 0.0),
+            c("25%", 0.25),
+            c("50%", 0.5),
+            c("75%", 0.75),
+            c("100%", 1.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_RENODX_VANILLA_COLOR"),
+    },
+    Setting {
+        key: "renodx_ui_scale",
+        page: Page::Picture,
+        label: "RenoDX UI Brightness",
+        about: "Brightness of the HUD, menus and map against the scene while RenoDX is on (the scene does not change).",
+        target: Target::RenoDxUiScale,
+        choices: &[
+            c("25%", 0.25),
+            c("40%", 0.4),
+            c("50%", 0.5),
+            c("60%", 0.6),
+            c("75%", 0.75),
+            c("100%", 1.0),
+            c("125%", 1.25),
+            c("150%", 1.5),
+        ],
+        when: When::Now,
+        env: Some("LARP_RENODX_UI_SCALE"),
     },
     Setting {
         key: "frame_generation",

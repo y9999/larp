@@ -247,6 +247,13 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             text.trim().parse::<f64>().ok().filter(|v| (0.0..=2.0).contains(v))
         }
         Target::RenoDxBlowout | Target::RenoDxFlare => text.trim().parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
+        Target::RenoDxVanillaColor | Target::RenoDxUiScale => {
+            let t = text.trim();
+            t.parse::<f64>()
+                .ok()
+                .filter(|v| (0.0..=2.0).contains(v))
+                .or_else(|| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value))
+        }
         // One of the option's own values, by its text.
         Target::HudPlacement | Target::HudScale | Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
@@ -318,8 +325,10 @@ fn ours(target: Target, value: Option<f64>) {
         Target::RenoDxShadows => larp_gpu::renodx::ask_shadows(value.unwrap_or(1.0)),
         Target::RenoDxHighlights => larp_gpu::renodx::ask_highlights(value.unwrap_or(1.0)),
         Target::RenoDxSaturation => larp_gpu::renodx::ask_saturation(value.unwrap_or(1.0)),
-        Target::RenoDxBlowout => larp_gpu::renodx::ask_blowout(value.unwrap_or(0.25)),
+        Target::RenoDxBlowout => larp_gpu::renodx::ask_blowout(value.unwrap_or(0.0)),
         Target::RenoDxFlare => larp_gpu::renodx::ask_flare(value.unwrap_or(0.0)),
+        Target::RenoDxVanillaColor => larp_gpu::renodx::ask_vanilla_color(value.unwrap_or(1.0)),
+        Target::RenoDxUiScale => larp_gpu::renodx::ask_ui_scale(value.unwrap_or(1.0)),
         Target::HudPlacement => larp_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => larp_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
@@ -385,6 +394,8 @@ fn ours_status(target: Target) -> String {
         | Target::RenoDxSaturation
         | Target::RenoDxBlowout
         | Target::RenoDxFlare
+        | Target::RenoDxVanillaColor
+        | Target::RenoDxUiScale
         | Target::HudPlacement
         | Target::HudScale => String::new(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
@@ -754,6 +765,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::RenoDxSaturation
             | Target::RenoDxBlowout
             | Target::RenoDxFlare
+            | Target::RenoDxVanillaColor
+            | Target::RenoDxUiScale
+        | Target::RenoDxVanillaColor
+        | Target::RenoDxUiScale
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -811,6 +826,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::RenoDxSaturation
             | Target::RenoDxBlowout
             | Target::RenoDxFlare
+            | Target::RenoDxVanillaColor
+            | Target::RenoDxUiScale
+        | Target::RenoDxVanillaColor
+        | Target::RenoDxUiScale
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail

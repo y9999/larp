@@ -89,6 +89,13 @@ struct LiveConfig {
     saturation: AtomicU32,
     blowout: AtomicU32,
     flare: AtomicU32,
+    /// 0..1: how much of the hue and colourfulness of the title's own ACES LUT the RenoDX
+    /// LUT takes (the luminance stays RenoDX's).
+    vanilla_color: AtomicU32,
+    /// The interface's brightness against the scene (technique by moistman7, fefw-recomp
+    /// `ui_nits`): the blit multiplies the whole picture by it and the LUT divides the scene
+    /// by it, so only what the title draws after the LUT (HUD, menus, map) changes.
+    ui_scale: AtomicU32,
 }
 
 static CONFIG: OnceLock<LiveConfig> = OnceLock::new();
@@ -193,7 +200,7 @@ fn config() -> &'static LiveConfig {
             blowout: AtomicU32::new(
                 parse_f32(
                     env_any("LARP_RENODX_BLOWOUT", "DARNER_RENODX_BLOWOUT").as_deref(),
-                    0.25,
+                    0.0,
                     0.0,
                     1.0,
                 )
@@ -207,6 +214,12 @@ fn config() -> &'static LiveConfig {
                     0.25,
                 )
                 .to_bits(),
+            ),
+            vanilla_color: AtomicU32::new(
+                parse_f32(std::env::var("LARP_RENODX_VANILLA_COLOR").ok().as_deref(), 1.0, 0.0, 1.0).to_bits(),
+            ),
+            ui_scale: AtomicU32::new(
+                parse_f32(std::env::var("LARP_RENODX_UI_SCALE").ok().as_deref(), 1.0, 0.1, 2.0).to_bits(),
             ),
         }
     })
@@ -284,6 +297,20 @@ pub fn ask_paper_white(nits: Option<f64>) {
     }
 }
 
+pub fn ask_vanilla_color(v: f64) {
+    let val = if v.is_finite() { (v as f32).clamp(0.0, 1.0) } else { 1.0 };
+    bump(&config().vanilla_color, val);
+}
+
+pub fn ask_ui_scale(v: f64) {
+    let val = if v.is_finite() { (v as f32).clamp(0.1, 2.0) } else { 1.0 };
+    bump(&config().ui_scale, val);
+}
+
+fn ui_scale() -> f32 {
+    f32::from_bits(config().ui_scale.load(Ordering::Relaxed))
+}
+
 pub fn ask_exposure(ev: f64) {
     let val = if ev.is_finite() { (ev as f32).clamp(-2.0, 2.0) } else { 0.0 };
     bump(&config().exposure, val);
@@ -349,20 +376,27 @@ fn is_unorm_format(fmt: DXGI_FORMAT) -> bool {
 }
 
 const BAKE_HLSL: &str = r#"
-#define RS "RootConstants(num32BitConstants=16, b0), DescriptorTable(UAV(u0))"
+#define RS "RootConstants(num32BitConstants=16, b0), DescriptorTable(UAV(u0), SRV(t0))"
 cbuffer Params : register(b0) {
     uint width; uint height; uint depth; uint mode;
     float peak_nits; float paper_white; float exposure_ev; float contrast;
     float shadows; float highlights; float saturation; float blowout;
-    float flare; float lut_scale; float pad0; float pad1;
+    float flare; float lut_scale; float vanilla_color; float ui_scale;
 };
 RWTexture3D<float4> lut_out : register(u0);
+// The title's own ACES LUT (its backup), same size, format and coordinates as lut_out.
+Texture3D<float4> lut_vanilla : register(t0);
 
 static const float3 LUMA_709 = float3(0.2126, 0.7152, 0.0722);
 static const float3x3 BT709_TO_AP1 = {
     0.6130974, 0.3395231, 0.0473795,
     0.0701937, 0.9163539, 0.0134524,
     0.0206156, 0.1095698, 0.8698146,
+};
+static const float3x3 AP1_TO_BT709 = {
+     1.7050510, -0.6217920, -0.0832590,
+    -0.1302564,  1.1408047, -0.0105483,
+    -0.0240034, -0.1289690,  1.1529724,
 };
 static const float3x3 BT709_2_OKLABLMS = {
     0.4122214708, 0.5363325363, 0.0514459929,
@@ -527,6 +561,18 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (chroma_post > 1e-6) {
         perceptual_new.yz *= chroma_pre / chroma_post;
     }
+    // Vanilla colour: the hue and the colourfulness (OkLab chroma over lightness, which does
+    // not depend on the brightness scale) of the title's own ACES result at this very LUT
+    // texel, at RenoDX's lightness. ACES works per channel in AP1, which a luminance curve
+    // does not reproduce; this keeps the title's colour and RenoDX's luminance.
+    if (vanilla_color > 0.0) {
+        float3 vanilla_ap1 = lut_vanilla.Load(int4(tid, 0)).rgb / max(lut_scale, 1e-9);
+        float3 vanilla_lab = bt709_to_oklab(mul(AP1_TO_BT709, vanilla_ap1));
+        if (vanilla_lab.x > 1e-6) {
+            float2 vanilla_ab = vanilla_lab.yz * (perceptual_new.x / vanilla_lab.x);
+            perceptual_new.yz = lerp(perceptual_new.yz, vanilla_ab, vanilla_color);
+        }
+    }
     if (blowout > 0.0) {
         float percent_max = saturate(y_original / 100.0);
         float blowout_change = pow(max(1.0 - percent_max, 0.0), 100.0 * blowout);
@@ -541,7 +587,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (max_c > peak_ratio) {
         ap1 *= peak_ratio / max_c;
     }
-    lut_out[tid] = float4(ap1 * paper_white * lut_scale, 1.0);
+    lut_out[tid] = float4(ap1 * paper_white * lut_scale / max(ui_scale, 0.1), 1.0);
 }
 "#;
 
@@ -763,23 +809,37 @@ fn create_lut_backup(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC) -> Optio
     out
 }
 
-fn create_uav_heap(device: &ID3D12Device, host_res: &ID3D12Resource) -> Option<ID3D12DescriptorHeap> {
-    // SAFETY: live device and 3D UAV-capable resource.
+/// The bake's table: slot 0 the title's LUT as a UAV (written), slot 1 its backup (the
+/// title's own ACES result) as an SRV (read by "Vanilla Color").
+fn create_uav_heap(
+    device: &ID3D12Device,
+    host_res: &ID3D12Resource,
+    backup: &ID3D12Resource,
+    desc: &D3D12_RESOURCE_DESC,
+) -> Option<ID3D12DescriptorHeap> {
+    // SAFETY: live device, 3D UAV-capable resource and its same-format 3D backup.
     unsafe {
         let heap: ID3D12DescriptorHeap = device
             .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                NumDescriptors: 1,
+                NumDescriptors: 2,
                 Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                 ..Default::default()
             })
             .ok()?;
-        device.CreateUnorderedAccessView(
-            host_res,
-            None::<&ID3D12Resource>,
-            None,
-            heap.GetCPUDescriptorHandleForHeapStart(),
-        );
+        let start = heap.GetCPUDescriptorHandleForHeapStart();
+        device.CreateUnorderedAccessView(host_res, None::<&ID3D12Resource>, None, start);
+        let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: desc.Format,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE3D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture3D: D3D12_TEX3D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+            },
+        };
+        let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        let second = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start.ptr + step as usize };
+        device.CreateShaderResourceView(backup, Some(&srv), second);
         Some(heap)
     }
 }
@@ -802,8 +862,8 @@ fn bake_constants(desc: &D3D12_RESOURCE_DESC, lut_scale: f32) -> [u32; 16] {
         f(&c.blowout).to_bits(),
         f(&c.flare).to_bits(),
         lut_scale.to_bits(),
-        0,
-        0,
+        f(&c.vanilla_color).to_bits(),
+        f(&c.ui_scale).to_bits(),
     ]
 }
 
@@ -850,7 +910,8 @@ pub(crate) fn after_bake_lut(
     host_res: &ID3D12Resource,
     probe: &BakeProbe<'_>,
 ) -> bool {
-    if mode() == Mode::Off {
+    // Only on an HDR10 output: on SDR the title's LUT and blit are left alone.
+    if mode() == Mode::Off || !crate::hdr::hdr_active() {
         return false;
     }
     let Some(host_ctx) = host() else {
@@ -887,7 +948,7 @@ pub(crate) fn after_bake_lut(
     let Some(orig_backup) = create_lut_backup(&host_ctx.device, &desc) else {
         return false;
     };
-    let Some(uav_heap) = create_uav_heap(&host_ctx.device, host_res) else {
+    let Some(uav_heap) = create_uav_heap(&host_ctx.device, host_res, &orig_backup, &desc) else {
         return false;
     };
 
@@ -901,10 +962,11 @@ pub(crate) fn after_bake_lut(
         record_textures(&list.list, &[lut_to_copy]);
         list.list.CopyResource(&orig_backup, host_res);
         record_textures(&list.list, &[lut_back_uav]);
+        // Kept readable both as a copy source (restore on Off) and by the bake ("Vanilla Color").
         list.list.ResourceBarrier(&[transition(
             &orig_backup,
             D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         )]);
     }
 
@@ -1121,7 +1183,7 @@ pub(crate) fn replace_blit(
         peak_nits().to_bits(),
         frame,
         is_scrgb,
-        blit_scale.to_bits(),
+        (blit_scale * ui_scale()).to_bits(),
         0,
         0,
         0,
