@@ -34,6 +34,10 @@ jobs:
           New-Item -ItemType Directory -Force "$p/target/release" | Out-Null
           Copy-Item target/release/bandaid.exe "$p/target/release/"
           Copy-Item -Recurse target/release/D3D12 "$p/target/release/"
+          Copy-Item -Recurse target/shader-replace "$p/target/"
+          New-Item -ItemType Directory -Force pkg-sr/target | Out-Null
+          Copy-Item -Recurse target/shader-replace pkg-sr/target/
+          (Get-ChildItem -Recurse -File target/shader-replace).Count
           Copy-Item -Recurse scripts "$p/"
           Copy-Item series-x.cmd, series-s.cmd, configure.cmd, options.ini, README.md, LICENSE "$p/"
           Get-FileHash "$p/target/release/bandaid.exe" | Format-List
@@ -42,4 +46,10 @@ jobs:
         with:
           name: bandaid-test
           path: pkg/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bandaid-shader-replace-only
+          path: pkg-sr/
           if-no-files-found: error
