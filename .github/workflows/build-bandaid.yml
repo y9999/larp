@@ -1,0 +1,45 @@
+name: Build bandaid.exe (Windows, test package)
+
+on:
+  push:
+    branches: [bandaid-test]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build bandaid.exe (release)
+        run: cargo build --release -p larp
+
+      - name: D3D12 Agility SDK runtime 1.620.2 (scripts/agility.ps1, checked by hash and signature)
+        shell: pwsh
+        run: ./scripts/agility.ps1
+
+      - name: Package (the folder layout series-x.cmd expects)
+        shell: pwsh
+        run: |
+          $p = 'pkg/bandaid'
+          New-Item -ItemType Directory -Force "$p/target/release" | Out-Null
+          Copy-Item target/release/bandaid.exe "$p/target/release/"
+          Copy-Item -Recurse target/release/D3D12 "$p/target/release/"
+          Copy-Item -Recurse scripts "$p/"
+          Copy-Item series-x.cmd, series-s.cmd, configure.cmd, options.ini, README.md, LICENSE "$p/"
+          Get-FileHash "$p/target/release/bandaid.exe" | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bandaid-test
+          path: pkg/
+          if-no-files-found: error
