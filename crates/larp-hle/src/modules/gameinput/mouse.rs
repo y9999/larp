@@ -365,7 +365,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         key: "radio_wheel",
         aliases: &[],
         label: "Radio / vehicle menu (in vehicle)",
-        about: "While driving (keyboard_driving): D-pad Left, which is radio on foot and the indicator / vehicle menu at the wheel. Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        about: "While driving (keyboard_driving): D-pad Left, which is radio on foot and the indicator / vehicle menu at the wheel. Replaces that key's on-foot action in a vehicle, except while the weapon wheel key is held (Tab + Q switches its panel). Unbound by default.",
         default_text: "none",
     },
     ControlMeta {
@@ -849,29 +849,6 @@ fn walk_keys(custom: &HashMap<String, String>) -> Vec<u8> {
     out
 }
 
-fn key_list(custom: &HashMap<String, String>, names: &[&str], default: u8) -> Vec<u8> {
-    for &name in names {
-        if let Some(raw) = custom.get(name) {
-            let trimmed = raw.trim();
-            if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("unbound") {
-                return Vec::new();
-            }
-            let mut parsed = Vec::new();
-            for part in trimmed.split(',') {
-                if let Some(vk) = parse_vk(part.trim())
-                    && !parsed.contains(&vk)
-                {
-                    parsed.push(vk);
-                }
-            }
-            if !parsed.is_empty() {
-                return parsed;
-            }
-        }
-    }
-    vec![default]
-}
-
 fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
     let key_for = |names: &[&str], default: u8| -> Vec<u8> {
         for &name in names {
@@ -882,10 +859,13 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
                 {
                     return Vec::new();
                 }
-                let parsed: Vec<u8> = trimmed
-                    .split(',')
-                    .filter_map(|part| parse_vk(part.trim()))
-                    .collect();
+                // A key named twice counts once.
+                let mut parsed = Vec::new();
+                for vk in trimmed.split(',').filter_map(|part| parse_vk(part.trim())) {
+                    if !parsed.contains(&vk) {
+                        parsed.push(vk);
+                    }
+                }
                 if !parsed.is_empty() {
                     return parsed;
                 }
@@ -960,10 +940,10 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
         focus_vks: key_for(&["focus"], 0x14),
         left_trigger_vk: single_key(&["lt", "aim_key"], b'Z'),
         right_trigger_vk: single_key(&["rt", "shoot_key"], b'X'),
-        move_up: key_list(custom, &["moveup", "move_up"], b'W'),
-        move_down: key_list(custom, &["movedown", "move_down"], b'S'),
-        move_left: key_list(custom, &["moveleft", "move_left"], b'A'),
-        move_right: key_list(custom, &["moveright", "move_right"], b'D'),
+        move_up: key_for(&["moveup", "move_up"], b'W'),
+        move_down: key_for(&["movedown", "move_down"], b'S'),
+        move_left: key_for(&["moveleft", "move_left"], b'A'),
+        move_right: key_for(&["moveright", "move_right"], b'D'),
         handbrake_vk: single_key(&["handbrake"], 0x20),
         right_stick_mouse_vk: single_key(&["rightstickmouse", "right_stick_mouse"], 0x12),
         walk_vks: walk_keys(custom),
@@ -1958,6 +1938,7 @@ fn bound_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
             || cfg.walk_vks.contains(&vk)
             || cfg.left_drag_vks.contains(&vk)
             || cfg.right_drag_vks.contains(&vk)
+            || is_move_vk(cfg, vk)
     };
     let then_mouse = |first: Vec<u8>, vk: u8| -> Vec<u8> {
         if mouse_claimed(vk) {
@@ -2967,6 +2948,16 @@ fn any_bound_vk_held(keys: &[KeyState], mb: u32, vks: &[u8]) -> bool {
     vks.iter().any(|&vk| bound_vk_held(keys, mb, vk))
 }
 
+fn held_f32(keys: &[KeyState], mb: u32, vks: &[u8]) -> f32 {
+    if any_bound_vk_held(keys, mb, vks) { 1.0 } else { 0.0 }
+}
+
+/// Whether `vk` is one of the four movement keys, so a mouse button bound
+/// there does only that and not its default pad button.
+fn is_move_vk(cfg: &Bindings, vk: u8) -> bool {
+    [&cfg.move_up, &cfg.move_down, &cfg.move_left, &cfg.move_right].iter().any(|v| v.contains(&vk))
+}
+
 /// Whether `vk` names a mouse button (Mouse1..Mouse5), not a keyboard key.
 fn is_mouse_vk(vk: u8) -> bool {
     matches!(vk, 0x01 | 0x02 | 0x04 | 0x05 | 0x06)
@@ -2981,6 +2972,18 @@ fn normalize_unit_circle(x: f32, y: f32) -> (f32, f32) {
     if len > 1.0 { (x / len, y / len) } else { (x, y) }
 }
 
+/// Shift / Ctrl (either side): the lean keys at the wheel.
+fn is_lean_key(vk: u8) -> bool {
+    matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3)
+}
+
+/// A key (or mouse button) bound to LB, the weapon / item wheel, is held.
+fn lb_key_held(cfg: &Bindings, keys: &[KeyState], mb: u32) -> bool {
+    cfg.buttons
+        .iter()
+        .any(|&(vk, bit)| bit == LEFT_SHOULDER && bound_vk_held(keys, mb, vk))
+}
+
 fn eval_buttons(
     cfg: &Bindings,
     keys: &[KeyState],
@@ -2990,18 +2993,25 @@ fn eval_buttons(
     direct_active: bool,
 ) -> u32 {
     // Horn / radio / headlights keys act only at the wheel; their on-foot action stays on foot.
-    let in_vehicle = driving;
+    // While the weapon / item wheel key (LB, Tab) is held they keep their on-foot action
+    // there too: the wheel's "next panel" prompt is RB (Q), which the radio key would
+    // otherwise turn into D-pad Left, so Tab + Q could not switch panels on a bike or in a car.
+    let in_vehicle = driving && !lb_key_held(cfg, keys, mb);
     // At the wheel Shift / Ctrl lean, and the configurable handbrake key (default
     // Space) acts as Xbox A handbrake instead of its on-foot binding — yielding
     // back to its on-foot binding (Xbox X) in Cinematic Camera so holding Space
     // enables/disables Auto Drive as prompted on screen.
-    let lean_key = |vk: u8| matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3);
-    let handbrake_active = driving && !cinematic && cfg.handbrake_vk != 0;
+    // In Cinematic Camera and the title's other non-gameplay vehicle cameras
+    // (body / mod shop menus) Shift / Ctrl keep their on-foot bindings too, so
+    // Classic PC Ctrl is B (back / exit) there (#3227, #3449; from #3247 by guhttps).
+    let lean_key = is_lean_key;
+    let lean_active = driving && !cinematic;
+    let handbrake_active = lean_active && cfg.handbrake_vk != 0;
     let mut buttons = cfg
         .buttons
         .iter()
         .filter(|&&(vk, _)| {
-            !(driving && lean_key(vk))
+            !(lean_active && lean_key(vk))
                 && !(handbrake_active && vk == cfg.handbrake_vk)
                 // Horn / radio keys do that, not their on-foot action, at the wheel.
                 && !(in_vehicle
@@ -3041,6 +3051,7 @@ fn eval_buttons(
             || cfg.walk_vks.contains(&vk)
             || cfg.left_drag_vks.contains(&vk)
             || cfg.right_drag_vks.contains(&vk)
+            || is_move_vk(cfg, vk)
             || (in_vehicle
                 && (cfg.horn_vks.contains(&vk)
                     || cfg.radio_vks.contains(&vk)
@@ -3076,28 +3087,23 @@ fn apply_driving_overrides(
             0.0
         }
     };
-    let on_any = |vks: &[u8]| -> f32 {
-        if any_bound_vk_held(keys, mb, vks) {
-            1.0
-        } else {
-            0.0
-        }
-    };
     // Move up / down are gas / brake, Shift / Ctrl lean, and the handbrake key
     // sends A (in `eval_buttons`). In normal driving, LMB fires RB without RMB
     // strobing the LB wheel; in Cinematic Camera, RMB / LMB stay LT / RT so
     // `SPEED 1 / 2 / 3 [RMB] [LMB]` prompts work directly alongside W / S.
     if cinematic {
-        *left_trigger = (*left_trigger).max(on_any(&cfg.move_down));
-        *right_trigger = (*right_trigger).max(on_any(&cfg.move_up));
+        *left_trigger = (*left_trigger).max(held_f32(keys, mb, &cfg.move_down));
+        *right_trigger = (*right_trigger).max(held_f32(keys, mb, &cfg.move_up));
     } else {
-        *left_trigger = on(cfg.left_trigger_vk).max(on_any(&cfg.move_down));
-        *right_trigger = on(cfg.right_trigger_vk).max(on_any(&cfg.move_up));
+        *left_trigger = on(cfg.left_trigger_vk).max(held_f32(keys, mb, &cfg.move_down));
+        *right_trigger = on(cfg.right_trigger_vk).max(held_f32(keys, mb, &cfg.move_up));
         if !radial_wheel_active && (mb & MB_LEFT) != 0 {
             *buttons |= RIGHT_SHOULDER;
         }
+        // Lean only with the gameplay camera; in a non-gameplay one the move keys
+        // keep the left stick (menu up / down) and Shift / Ctrl their bindings.
+        *left_y = on(0x10) - on(0x11);
     }
-    *left_y = on(0x10) - on(0x11);
 }
 
 /// The game's stick dead zone, cleared radially for the puzzle drag (as the
@@ -3197,7 +3203,7 @@ fn apply_flight_overrides(
     left_y: &mut f32,
 ) {
     let f = &cfg.flight;
-    let held = |vks: &[u8]| -> f32 { if any_bound_vk_held(keys, mb, vks) { 1.0 } else { 0.0 } };
+    let held = |vks: &[u8]| held_f32(keys, mb, vks);
     let free = |vks: &[u8]| -> f32 {
         if vks.iter().any(|&vk| !f.claims(vk) && bound_vk_held(keys, mb, vk)) { 1.0 } else { 0.0 }
     };
@@ -3280,13 +3286,6 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     } else {
         0
     };
-    let on_any = |vks: &[u8]| -> f32 {
-        if any_bound_vk_held(keys, mb, vks) {
-            1.0
-        } else {
-            0.0
-        }
-    };
 
     // Where the player sits, read only when a seat feature is on.
     let force_on_foot = FORCE_ON_FOOT_MODE.load(Ordering::Relaxed);
@@ -3342,8 +3341,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         trigger_for_seat(keys, mb, cfg.left_trigger_vk, MB_RIGHT, 0x02, flying, &cfg.flight);
     let mut right_trigger =
         trigger_for_seat(keys, mb, cfg.right_trigger_vk, MB_LEFT, 0x01, flying, &cfg.flight);
-    let mut left_y = on_any(&cfg.move_up) - on_any(&cfg.move_down);
-    let mut left_x = on_any(&cfg.move_right) - on_any(&cfg.move_left);
+    let mut left_y = held_f32(keys, mb, &cfg.move_up) - held_f32(keys, mb, &cfg.move_down);
+    let mut left_x = held_f32(keys, mb, &cfg.move_right) - held_f32(keys, mb, &cfg.move_left);
     if driving {
         apply_driving_overrides(
             &cfg,
@@ -3546,6 +3545,19 @@ mod tests {
     }
 
     #[test]
+    fn mouse_button_on_a_move_key_skips_its_default_pad_button() {
+        use larp_core::pad::PadControl as C;
+        let cfg = build_bindings(&parse_ini_text("move_up = W, Mouse4\n"));
+        assert_eq!(cfg.move_up, vec![b'W', 0x05]);
+        assert_eq!(eval_buttons(&cfg, &[], MB_X1, false, false, false) & LEFT_SHOULDER, 0);
+        assert_eq!(eval_buttons(&cfg, &[], MB_X1, true, false, false) & LEFT_SHOULDER, 0);
+        assert!(any_bound_vk_held(&[], MB_X1, &cfg.move_up));
+        let bound = bound_keys_of(&cfg);
+        assert!(!keys_of(&bound, C::LeftShoulder).contains(&0x05));
+        assert!(keys_of(&bound, C::LeftStickUp).contains(&0x05));
+    }
+
+    #[test]
     fn reset_controls_text_preserves_keyboard_driving_on_and_off() {
         for (enabled, expected) in [(false, "0"), (true, "1")] {
             let parsed = parse_ini_text(&default_controls_ini_text(enabled));
@@ -3717,6 +3729,43 @@ mod tests {
         // On foot H does nothing; driving, H is headlights (X).
         assert_eq!(eval_buttons(&b, &[ks(b'H')], 0, false, false, false), 0);
         assert_eq!(eval_buttons(&b, &[ks(b'H')], 0, true, false, false), X);
+    }
+
+    /// 9soqko, 2026-12-09: on a bike, Tab opened the item wheel but Q (its
+    /// "next panel" RB prompt) did nothing, because Q was the radio key there.
+    #[test]
+    fn vehicle_keys_keep_their_on_foot_action_while_the_wheel_key_is_held() {
+        let b = build_bindings(&preset_entries(Profile::Classic));
+        let tab_q = [ks(0x09), ks(b'Q')];
+        // At the wheel, Tab + Q is LB + RB (switch the wheel's panel), not LB + D-pad Left.
+        assert_eq!(eval_buttons(&b, &tab_q, 0, true, false, false), LEFT_SHOULDER | RIGHT_SHOULDER);
+        // Q alone at the wheel is still the radio / vehicle menu.
+        assert_eq!(eval_buttons(&b, &[ks(b'Q')], 0, true, false, false), LEFT);
+        // On foot nothing changes.
+        assert_eq!(eval_buttons(&b, &tab_q, 0, false, false, false), LEFT_SHOULDER | RIGHT_SHOULDER);
+        // Tab + H at the wheel: H has no on-foot action, so no headlights (X) either.
+        assert_eq!(eval_buttons(&b, &[ks(0x09), ks(b'H')], 0, true, false, false), LEFT_SHOULDER);
+    }
+
+    /// #3227 / #3449: in a non-gameplay vehicle camera (Cinematic Camera, shop
+    /// menus) Classic PC Ctrl is B, Shift is L3, and the left stick is left alone.
+    /// From #3247 by guhttps.
+    #[test]
+    fn lean_keys_keep_their_bindings_in_non_gameplay_vehicle_cameras() {
+        let b = build_bindings(&preset_entries(Profile::Classic));
+        for vk in [0xA2u8, 0xA3] {
+            let mut buttons = eval_buttons(&b, &[ks(vk)], 0, true, true, false);
+            assert_eq!(buttons, B);
+            let (mut lt, mut rt, mut ly) = (0.0, 0.0, 0.25);
+            apply_driving_overrides(&b, &[ks(vk)], 0, false, true, &mut buttons, &mut lt, &mut rt, &mut ly);
+            assert_eq!(ly, 0.25, "no lean in a non-gameplay camera");
+            // With the gameplay camera Ctrl still only leans.
+            let mut buttons = eval_buttons(&b, &[ks(vk)], 0, true, false, false);
+            assert_eq!(buttons, 0);
+            apply_driving_overrides(&b, &[ks(vk)], 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
+            assert_eq!(ly, -1.0);
+        }
+        assert_eq!(eval_buttons(&b, &[ks(0xA0)], 0, true, true, false), LEFT_STICK);
     }
 
     /// W / S drive only with keyboard_driving on (#2278); their help says so.

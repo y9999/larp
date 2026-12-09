@@ -7,6 +7,7 @@ mod advisor;
 mod agility;
 mod census;
 mod copyback;
+mod fgtools;
 mod header;
 mod heap_events;
 mod hooks;
@@ -18,6 +19,7 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
+mod recommend;
 mod run;
 mod shader;
 mod subrender;
@@ -167,6 +169,16 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
+    /// Show the settings that work best on this PC (card, memory, processor,
+    /// display) beside what is set now, each with its reason. Changes nothing
+    /// unless `--apply` is given.
+    Recommend {
+        /// The title's executable or folder (default: `LARP_GAME_DIR`).
+        exe: Option<PathBuf>,
+        /// Write the recommended lines to `settings.ini` and the menu's file.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
     /// Inspect or set NVIDIA's shader heap (driver setting `0x001ABC0F`) to
@@ -179,7 +191,7 @@ enum Command {
         /// Remove the "Larp (shader heap)" profile (requires Administrator).
         #[arg(long, conflicts_with_all = ["mb", "exes"])]
         remove: bool,
-        /// Extra executable names to include alongside `larp.exe`.
+        /// Extra executables to check by name or full path; --mb installs by basename.
         #[arg(long = "exe", value_name = "EXE")]
         exes: Vec<String>,
     },
@@ -262,25 +274,25 @@ fn main() -> Result<()> {
         } => {
             // The log's first lines: which larp this is and what it runs on.
             header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
-            // Save the real profile name, then apply the mod alias before
+            // Save the real executable path, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
             // `winmm.dll` proxy beside larp.exe as its own dependency.
             // A proxy or mod reads the process' name once, in its
             // `DllMain`, so `LARP_HOST_NAME` (see `host_name::apply`) has to
             // be in place by then, or a patch gated on that name stays off.
             #[cfg(windows)]
-            let own = nvprofile::own_name();
+            let own = nvprofile::own_path();
             let host = execute.then(host_name::apply);
             #[cfg(windows)]
-            let heap = nvprofile::query_heap_mb(&own);
+            let read = nvprofile::startup_heap(own);
             #[cfg(not(windows))]
-            let heap = None;
-            larp_hle::settings::shader_heap_is(heap);
+            let read: Option<(Option<u32>, bool)> = None;
+            larp_hle::settings::shader_heap_is(read.map(|(mb, _)| mb));
             // The start options chosen in the settings menu, where the
             // environment and the command line leave them.
             let (stream_budget, card_budget) = run::menu_choices(&exe, stream_budget, card_budget);
             if let Some(host) = host {
-                advisor::check(heap);
+                advisor::check(read.and_then(|(mb, same_profile)| same_profile.then_some(mb)));
                 mods::load_all(host);
             }
             run::run(
@@ -294,17 +306,25 @@ fn main() -> Result<()> {
                 &title_args,
             )
         }
+        Command::Recommend { exe, apply } => {
+            #[cfg(windows)]
+            // The effective profile of this larp.exe by its full path, as at start (#4313).
+            let heap = nvprofile::startup_heap(nvprofile::own_path()).map(|(mb, _)| mb);
+            #[cfg(not(windows))]
+            let heap = None;
+            recommend::run(exe.as_deref(), apply, heap)
+        }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {
-            let names = nvprofile::exe_names(Some(&nvprofile::own_name()), &exes);
             if remove {
                 nvprofile::remove()
             } else if let Some(mb) = mb {
+                let names = nvprofile::exe_names(Some(&nvprofile::own_name()), &exes);
                 nvprofile::install(mb, &names)
             } else {
-                nvprofile::status(&names)
+                nvprofile::status(&exes)
             }
         }
     }

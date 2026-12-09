@@ -32,3 +32,17 @@ jobs:
           name: larp-renodx-hdr
           path: target/release/larp.exe
           if-no-files-found: error
+
+  tests:
+    name: Tests (settings, HDR, look)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustup show
+      - name: cargo test (larp-core, larp-game, larp-hle, larp-gpu)
+        run: cargo test -p larp-core -p larp-game -p larp-hle -p larp-gpu --lib

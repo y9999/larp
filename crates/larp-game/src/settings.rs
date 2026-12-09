@@ -56,10 +56,16 @@ pub enum Target {
     RenoDxVanillaColor,
     /// RenoDX: brightness of the interface against the scene (`larp_gpu::renodx`).
     RenoDxUiScale,
-    /// The title's screen-edge vignette (`larp_hle::postfx`): 0 off, 1 on.
-    Vignette,
     /// The title's depth of field (`larp_hle::postfx`): 0 off, 1 on.
     DepthOfField,
+    /// HDR10 output (`larp_gpu::hdr`): 0 off, 1 on.
+    HdrOutput,
+    /// The SDR picture's white on an HDR10 output, in nits
+    /// (`larp_gpu::hdr`): 80 to 500.
+    HdrPaperWhite,
+    /// The peak luminance the title is told the display has, in nits
+    /// (`larp_gpu::hdr`): 200 to 10000.
+    HdrPeakNits,
     HudPlacement,
     HudScale,
     /// The pictures frame generation makes to each of the title's frames
@@ -76,9 +82,21 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
-    /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
-    /// title's own look).
-    ScreenEffect(ScreenEffect),
+    /// The title's vignette (`larp_hle::screenfx`): 0 left out, 1 as the
+    /// title draws it.
+    Vignette,
+    /// The title's film grain (`larp_hle::screenfx`): 0 left out, 1 as the
+    /// title draws it.
+    FilmGrain,
+    /// The title's lens flares (`larp_hle::screenfx`): 0 left out, 1 as
+    /// the title draws them.
+    LensFlares,
+    /// The gameplay camera's horizontal field of view at 16:9 in one view,
+    /// degrees (`larp_hle::fov`).
+    Fov(FovView),
+    /// The title's stuck weather put right (`larp_hle::weather`): 0 off,
+    /// 1 on.
+    WeatherFix,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -111,8 +129,10 @@ impl Target {
             Target::RenoDxFlare => Some("0.0"),
             Target::RenoDxVanillaColor => Some("100%"),
             Target::RenoDxUiScale => Some("100%"),
-            Target::Vignette => Some("on"),
             Target::DepthOfField => Some("on"),
+            Target::HdrOutput => Some("off"),
+            Target::HdrPaperWhite => Some("150 nits"),
+            Target::HdrPeakNits => Some("the display's own"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("on"),
@@ -122,7 +142,9 @@ impl Target {
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
-            Target::ScreenEffect(_) => Some("on"),
+            Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
+            Target::Fov(_) => Some("the title's own"),
+            Target::WeatherFix => Some("off"),
         }
     }
 
@@ -150,31 +172,32 @@ impl Target {
             | Target::RenoDxFlare
             | Target::RenoDxVanillaColor
             | Target::RenoDxUiScale
-            | Target::Vignette
             | Target::DepthOfField
+            | Target::HdrOutput
+            | Target::HdrPaperWhite
+            | Target::HdrPeakNits
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::WeatherFix
             | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::ScreenEffect(_)
+            | Target::Vignette
+            | Target::FilmGrain
+            | Target::LensFlares
+            | Target::Fov(_)
             | Target::Language => false,
         }
     }
 }
 
-/// One of the title's screen effects the layer can leave out ([`Target::ScreenEffect`]).
+/// The gameplay views that each have a field of view of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScreenEffect {
-    /// Depth of field: the circle of confusion made 0 (`larp_gpu::shader_cache`).
-    DepthOfField,
-    /// The vignette of the final composite (`larp_gpu::shader_cache`).
-    Vignette,
-    /// The darker vignette when aiming or moving fast (`apps/larp` `hooks::aim_vignette`).
-    AimVignette,
-    /// The screen gradient behind the dark screen edges, in the composite and the
-    /// local-exposure grid (`larp_gpu::shader_cache`).
-    DarkEdges,
+pub enum FovView {
+    ThirdOnFoot,
+    ThirdVehicle,
+    FirstOnFoot,
+    FirstVehicle,
 }
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
@@ -259,6 +282,24 @@ const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
 
+/// Horizontal degrees at 16:9; `default` (the title's own, about 79) is the
+/// narrowest.
+const FOV: &[Choice] = &[
+    c("80", 80.0),
+    c("85", 85.0),
+    c("90", 90.0),
+    c("95", 95.0),
+    c("100", 100.0),
+    c("105", 105.0),
+    c("110", 110.0),
+    c("115", 115.0),
+    c("120", 120.0),
+];
+
+const fn fov(key: &'static str, label: &'static str, about: &'static str, view: FovView) -> Setting {
+    Setting { key, page: Page::Picture, label, about, target: Target::Fov(view), choices: FOV, when: When::Now, env: None }
+}
+
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
 }
@@ -311,7 +352,8 @@ pub fn renamed_key(key: &str) -> Option<&'static str> {
 /// title's graphics, advanced graphics and video parts: what the layer's
 /// presentation decides on this host (adapter and output, the other
 /// resolutions, refresh rate, the window, triple buffering) and the HDR
-/// fields (the layer's swap chain is not an HDR one).
+/// fields (the title is told of an HDR display by the layer, `hdr` below,
+/// not by its settings block).
 pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "language",
@@ -465,6 +507,54 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_EXPOSURE"),
+    },
+    Setting {
+        key: "hdr",
+        page: Page::Picture,
+        label: "HDR10 output",
+        about: "The picture as HDR10 on a display Windows has in HDR mode; the title then makes its own HDR picture. Off is the SDR picture.",
+        target: Target::HdrOutput,
+        choices: SWITCH,
+        when: When::Start("the display is told to the title, and the swap chain's colour space chosen, once at start"),
+        env: Some("LARP_HDR"),
+    },
+    Setting {
+        key: "hdr_paper_white",
+        page: Page::Picture,
+        label: "HDR paper white (nits)",
+        about: "How bright the SDR parts (the HUD and the menus) are on an HDR10 output. Works immediately without restarting.",
+        target: Target::HdrPaperWhite,
+        choices: &[
+            c("80", 80.0),
+            c("100", 100.0),
+            c("120", 120.0),
+            c("150", 150.0),
+            c("203", 203.0),
+            c("250", 250.0),
+            c("300", 300.0),
+            c("400", 400.0),
+            c("500", 500.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_HDR_PAPER_WHITE"),
+    },
+    Setting {
+        key: "hdr_peak_nits",
+        page: Page::Picture,
+        label: "HDR peak brightness (nits)",
+        about: "The display's peak brightness as the title is told it, which its HDR tone mapping aims at. Default is what the display reports.",
+        target: Target::HdrPeakNits,
+        choices: &[
+            c("400", 400.0),
+            c("600", 600.0),
+            c("800", 800.0),
+            c("1000", 1000.0),
+            c("1500", 1500.0),
+            c("2000", 2000.0),
+            c("4000", 4000.0),
+        ],
+        when: When::Start("the display is told to the title once, at start"),
+        env: Some("LARP_HDR_MAX_NITS"),
     },
     Setting {
         key: "renodx",
@@ -699,16 +789,6 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_RENODX_UI_SCALE"),
     },
     Setting {
-        key: "vignette",
-        page: Page::Picture,
-        label: "Vignette",
-        about: "The game's darkening of the screen's corners and edges (its PostFX vignette). Build 1.0.2.1; switches at the next frame. By ReTerryDavis (ReVIctory).",
-        target: Target::Vignette,
-        choices: &[c("off", 0.0), c("on", 1.0)],
-        when: When::Now,
-        env: Some("LARP_VIGNETTE"),
-    },
-    Setting {
         key: "depth_of_field",
         page: Page::Picture,
         label: "Depth of Field",
@@ -778,35 +858,49 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
     },
+    fov("fov_third_on_foot", "FOV: third person, on foot", "Width of the view behind the character on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdOnFoot),
+    fov("fov_third_vehicle", "FOV: third person, vehicle", "Width of the view behind a vehicle you are in, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdVehicle),
+    fov("fov_first_on_foot", "FOV: first person, on foot", "Width of the first-person view on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstOnFoot),
+    fov("fov_first_vehicle", "FOV: first person, vehicle", "Width of the first-person view in a vehicle, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstVehicle),
     Setting {
-        key: "composite_vignette",
+        key: "vignette",
         page: Page::Picture,
-        label: "Vignette (final pass)",
-        about: "Experimental. Off: the vignette of the final composite is left out of its shader (the pass runs a little slower). Applies at the next start. Ported from Darner via larp PR #591.",
-        target: Target::ScreenEffect(ScreenEffect::Vignette),
+        label: "Vignette",
+        about: "The darkened corners and edges of the picture, also when aiming or moving fast. Off removes them. Game build 1.0.2.1 only.",
+        target: Target::Vignette,
         choices: SWITCH,
-        when: When::Start("the title's shaders are translated with it once, at start"),
-        env: Some("LARP_COMPOSITE_VIGNETTE"),
+        when: When::Now,
+        env: None,
     },
     Setting {
-        key: "aim_vignette",
+        key: "film_grain",
         page: Page::Picture,
-        label: "Aim and speed vignette",
-        about: "Experimental, game build 1.0.2.1 only. Off: no dark vignette when aiming or moving fast; the exposure then stays as it is too.",
-        target: Target::ScreenEffect(ScreenEffect::AimVignette),
+        label: "Film grain",
+        about: "Experimental: the noise the title lays over the picture. Off removes it. Not yet confirmed in game. Game build 1.0.2.1 only.",
+        target: Target::FilmGrain,
         choices: SWITCH,
-        when: When::Start("the title's code is patched for it once, before it runs"),
-        env: Some("LARP_AIM_VIGNETTE"),
+        when: When::Now,
+        env: None,
     },
     Setting {
-        key: "dark_edges",
+        key: "lens_flares",
         page: Page::Picture,
-        label: "Dark screen edges",
-        about: "Experimental, partial: if square blocks show, turn it back on. Off: the top, bottom and sides are not darkened.",
-        target: Target::ScreenEffect(ScreenEffect::DarkEdges),
+        label: "Lens flares",
+        about: "Experimental: the flares bright lights and the sun leave on the lens. Off removes them. Not yet confirmed in game. Game build 1.0.2.1 only.",
+        target: Target::LensFlares,
         choices: SWITCH,
-        when: When::Start("the title's shaders are translated with it once, at start"),
-        env: Some("LARP_DARK_EDGES"),
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "weather_fix",
+        page: Page::Picture,
+        label: "Weather fix",
+        about: "Experimental: puts right the title's stuck weather: expired weather holds, weather locks that scripts leave behind, and the season of the story chapter reached. Weather still changes slowly, by the title's own schedule. Game build 1.0.2.1 only.",
+        target: Target::WeatherFix,
+        choices: SWITCH,
+        when: When::Start("the hook is placed once, before the title starts"),
+        env: Some("LARP_WEATHER_FIX"),
     },
     Setting {
         key: "scaling_mode",
@@ -992,25 +1086,6 @@ pub const SETTINGS: &[Setting] = &[
 mod tests {
     use super::*;
 
-    /// The lines of at most `width` columns the classic panel wraps a help text into
-    /// (`larp_hle` `settings::menu` `wrap`, for words that fit a line).
-    fn lines(text: &str, width: usize) -> usize {
-        let mut lines = 1;
-        let mut col = 0;
-        for word in text.split_whitespace() {
-            let w = larp_core::i18n::display_width(word);
-            if col > 0 && col + 1 + w <= width {
-                col += 1 + w;
-            } else {
-                if col > 0 {
-                    lines += 1;
-                }
-                col = w;
-            }
-        }
-        lines
-    }
-
     #[test]
     fn every_key_is_in_the_table_once() {
         // (the settings file's values are found by key, and the environment's by name)
@@ -1021,29 +1096,77 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod picture_effect_tests {
+    use super::{Kind, SETTINGS, Setting, Target, When};
+
+    fn option(key: &str) -> &'static Setting {
+        SETTINGS.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("{key} is no option"))
+    }
 
     #[test]
-    fn the_screen_effects_keep_the_titles_look_unless_asked() {
-        let keys = ["composite_vignette", "aim_vignette", "dark_edges"];
-        for key in keys {
-            let s = SETTINGS.iter().find(|s| s.key == key).expect(key);
-            assert!(matches!(s.target, Target::ScreenEffect(_)), "{key}");
-            assert_eq!(s.page, Page::Picture, "{key}");
-            assert_eq!(s.choices, SWITCH, "{key}");
-            assert_eq!(s.target.layer_default(), Some("on"), "{key}");
-            assert!(!s.target.in_block(), "{key}");
-            assert!(matches!(s.when, When::Start(_)), "{key}");
-            assert_eq!(s.env, Some(format!("LARP_{}", key.to_ascii_uppercase()).as_str()), "{key}");
-            assert!(s.about.starts_with("Experimental"), "{key}");
-            // The classic panel shows two rows of 74 columns of it.
-            assert!(lines(s.about, 74) <= 2, "{key}: {}", s.about);
+    fn the_screen_effects_are_switches_of_the_menu_and_the_file_with_no_variable() {
+        for (key, target) in
+            [("vignette", Target::Vignette), ("film_grain", Target::FilmGrain), ("lens_flares", Target::LensFlares)]
+        {
+            let s = option(key);
+            assert_eq!(s.target, target);
+            // F10 and settings.ini only: no variable for a look of the title's.
+            assert_eq!(s.env, None);
+            assert_eq!(s.when, When::Now);
+            assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)]);
+            // Left at default, the effect is as the title draws it.
+            assert_eq!(target.layer_default(), Some("on"));
+            assert!(!target.in_block());
         }
-        // They follow the first-person row, in this order.
-        let at = |key: &str| SETTINGS.iter().position(|s| s.key == key).unwrap();
-        let first = at("first_person");
-        for (n, key) in keys.iter().enumerate() {
-            assert_eq!(at(key), first + 1 + n, "{key}");
+    }
+
+    #[test]
+    fn motion_blur_is_the_titles_own_field_and_has_no_variable() {
+        let s = option("motion_blur");
+        assert_eq!(s.target, Target::Field { at: 0x56C, kind: Kind::Bool });
+        assert_eq!(s.env, None);
+        // A field's default is the title's value.
+        assert_eq!(s.target.layer_default(), None);
+    }
+
+    #[test]
+    fn the_hdr_rows_are_the_variables_and_their_ranges() {
+        let hdr = option("hdr");
+        assert_eq!((hdr.target, hdr.env), (Target::HdrOutput, Some("LARP_HDR")));
+        assert!(matches!(hdr.when, When::Start(_)));
+        assert_eq!(hdr.target.layer_default(), Some("off"));
+        let white = option("hdr_paper_white");
+        assert_eq!((white.target, white.env, white.when), (Target::HdrPaperWhite, Some("LARP_HDR_PAPER_WHITE"), When::Now));
+        assert!(white.choices.iter().all(|c| (80.0..=500.0).contains(&c.value)));
+        // The default the layer has with nothing set is among the choices.
+        assert!(white.choices.iter().any(|c| c.value == 150.0));
+        let peak = option("hdr_peak_nits");
+        assert_eq!((peak.target, peak.env), (Target::HdrPeakNits, Some("LARP_HDR_MAX_NITS")));
+        assert!(matches!(peak.when, When::Start(_)));
+        assert!(peak.choices.iter().all(|c| (200.0..=10_000.0).contains(&c.value)));
+        for s in [hdr, white, peak] {
+            assert!(!s.target.in_block());
         }
+    }
+}
+
+#[cfg(test)]
+mod weather_fix_tests {
+    use super::{SETTINGS, Target, When};
+
+    #[test]
+    fn the_weather_fix_is_a_switch_of_the_menu_the_file_and_its_variable_read_at_start() {
+        let s = SETTINGS.iter().find(|s| s.key == "weather_fix").expect("weather_fix is no option");
+        assert_eq!((s.target, s.env), (Target::WeatherFix, Some("LARP_WEATHER_FIX")));
+        assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)]);
+        // The hook is placed before the title runs, or not at all.
+        assert!(matches!(s.when, When::Start(_)));
+        // The layer's own: nothing of it goes into the title's settings block.
+        assert!(!s.target.in_block());
+        assert!(s.target.layer_default().is_some());
     }
 }
 
