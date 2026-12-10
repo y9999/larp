@@ -33,6 +33,36 @@ jobs:
           path: target/release/larp.exe
           if-no-files-found: error
 
+  build-diag:
+    name: Build larp.exe (diag counters)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: diag
+
+      - name: Build larp.exe (diag profile, diagnostics feature)
+        run: cargo build --profile diag -p larp --features diagnostics
+
+      - name: SHA-256 of larp.exe (diag)
+        shell: pwsh
+        run: Get-FileHash target\diag\larp.exe | Format-List
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: larp-diag
+          path: target/diag/larp.exe
+          if-no-files-found: error
+
   tests:
     name: Tests (settings, HDR, look)
     runs-on: windows-latest
