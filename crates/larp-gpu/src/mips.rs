@@ -1385,6 +1385,13 @@ fn detile(
         }
     }
     if !copies.is_empty() {
+        // all-in-one (freaky-larp 3f3d50f), opt-in LARP_MIPS_PRECREATE=1:
+        // make the host placed texture here, on this background detile
+        // thread, so `Host::mips_send` on the submit thread does not stall
+        // on `CreatePlacedResource` / `CreateHeap`.
+        if precreate() {
+            let _ = hosted.texture(crate::texevents::Maker::Thread);
+        }
         d.upload = Some(Op::Upload { into: hosted.clone(), buffer, copies });
         d.base = data.wrapping_sub(at as usize).cast_const();
     }
@@ -1527,7 +1534,45 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
 /// behind the handle's entry until the drain that takes these ops has
 /// sent them (`crate::texevents::handle_shows`, `handle_sent`): that drain
 /// finds it waiting, as the registry has it before the ops are queued.
+/// all-in-one (freaky-larp 3f3d50f / 567ddf9): `LARP_MIPS_PRECREATE=1`
+/// makes streamed mip textures off the submit thread (off by default).
+fn precreate() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_MIPS_PRECREATE").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("mips: streamed textures made off the submit thread (LARP_MIPS_PRECREATE=1)");
+        }
+        on
+    })
+}
+
+/// Sends a `Hosted` texture whose D3D12 resource has not been made yet
+/// (`Op::Copy` / `Op::Shows` without an `Op::Upload` before it) to one
+/// background thread, so `Host::mips_send` on the submit thread finds it
+/// made instead of stalling on `CreatePlacedResource` (opt-in, as above).
+fn prewarm_texture(hosted: Arc<Hosted>) {
+    if !precreate() || hosted.made().is_some() {
+        return;
+    }
+    static TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<Arc<Hosted>>> =
+        std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Arc<Hosted>>(256);
+        let _ = std::thread::Builder::new()
+            .name("larp-mips-make".into())
+            .spawn(move || {
+                while let Ok(h) = rx.recv() {
+                    let _ = h.texture(crate::texevents::Maker::Thread);
+                }
+            });
+        tx
+    });
+    let _ = tx.try_send(hosted);
+}
+
 fn exchange(handle: u64, r: &Record, first: u32, shape: Arc<Shape>, hosted: Arc<Hosted>, mut ops: Vec<Op>) {
+    prewarm_texture(hosted.clone());
     ops.push(Op::Shows { handle, hosted: hosted.clone() });
     add(EXCHANGED, 1);
     let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());

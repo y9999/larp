@@ -45,4 +45,4 @@ jobs:
           rustup toolchain install
           rustup show
       - name: cargo test (larp-core, larp-game, larp-hle, larp-gpu)
-        run: cargo test -p larp-core -p larp-game -p larp-hle -p larp-gpu --lib
+        run: cargo test -p larp-core -p larp-game -p larp-hle -p larp-gpu -p larp-formats --lib
