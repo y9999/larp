@@ -460,6 +460,20 @@ fn env_values(s: &Setting) -> String {
         Target::HdrPaperWhite => format!("{}, or a number of nits from 80 to 500", names()),
         Target::HdrPeakNits => format!("{}, or a number of nits from 200 to 10000", names()),
         Target::Language => format!("auto, system, {}", names()),
+        Target::DepthOfField => "on, off, 1, 0, true, false, yes, no".to_owned(),
+        // (RenoDX's: its choices, or a number in their range.)
+        Target::RenoDx
+        | Target::RenoDxPeak
+        | Target::RenoDxPaperWhite
+        | Target::RenoDxExposure
+        | Target::RenoDxContrast
+        | Target::RenoDxShadows
+        | Target::RenoDxHighlights
+        | Target::RenoDxSaturation
+        | Target::RenoDxBlowout
+        | Target::RenoDxFlare
+        | Target::RenoDxVanillaColor
+        | Target::RenoDxUiScale => format!("{}, or a number", names()),
     }
 }
 
