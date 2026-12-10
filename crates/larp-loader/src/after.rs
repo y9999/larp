@@ -12,7 +12,8 @@
 //! no function's.
 
 use std::cell::RefCell;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Memory::{
@@ -31,7 +32,18 @@ struct Site {
     cookie: usize,
 }
 
-static SITES: Mutex<Vec<Site>> = Mutex::new(Vec::new());
+/// The sites, set once each before their call is aimed at the stub: read
+/// without a lock at every call (the title's recording threads go through
+/// them at each draw), where a mutex made the threads take turns.
+const MOST_SITES: usize = 256;
+static SITES: [OnceLock<Site>; MOST_SITES] = [const { OnceLock::new() }; MOST_SITES];
+/// How many sites are numbered.
+static NUMBERED: Mutex<()> = Mutex::new(());
+static COUNT: AtomicUsize = AtomicUsize::new(0);
+
+fn site_of(site: usize) -> Site {
+    *SITES[site].get().expect("a site set before its call was aimed at it")
+}
 
 thread_local! {
     /// The calls under way on this thread: site, return address, rcx.
@@ -40,12 +52,12 @@ thread_local! {
 
 extern "C" fn enter(site: usize, back: usize, first: usize) -> usize {
     UNDER_WAY.with_borrow_mut(|calls| calls.push((site, back, first)));
-    SITES.lock().unwrap_or_else(|e| e.into_inner())[site].callee
+    site_of(site).callee
 }
 
 extern "C" fn leave() -> usize {
     let (site, back, first) = UNDER_WAY.with_borrow_mut(|calls| calls.pop()).expect("a call that was entered");
-    let site = SITES.lock().unwrap_or_else(|e| e.into_inner())[site];
+    let site = site_of(site);
     (site.after)(first, site.cookie);
     back
 }
@@ -113,9 +125,15 @@ pub unsafe fn call_after(target: usize, old: &[u8; 5], after: fn(usize, usize), 
     const STUB: usize = 24;
     let callee = (target + 5).wrapping_add_signed(i32::from_le_bytes([old[1], old[2], old[3], old[4]]) as isize);
     let site = {
-        let mut sites = SITES.lock().unwrap_or_else(|e| e.into_inner());
-        sites.push(Site { callee, after, cookie });
-        sites.len() - 1
+        let _numbering = NUMBERED.lock().unwrap_or_else(|e| e.into_inner());
+        let site = COUNT.load(Ordering::Relaxed);
+        if site >= MOST_SITES {
+            return Err(DetourError::NoRoom(target));
+        }
+        // (Set once: the number is new.)
+        let _ = SITES[site].set(Site { callee, after, cookie });
+        COUNT.store(site + 1, Ordering::Relaxed);
+        site
     };
     // `mov r11, site; mov rax, thunk; jmp rax`, in a page of its own.
     let mut code = [0xCCu8; STUB];

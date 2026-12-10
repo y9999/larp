@@ -594,7 +594,10 @@ pub(crate) fn bound(this: This) {
         return;
     }
     let p = pipeline(this);
-    if p.bound.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    // A load first: after the first bind the flag stays set, and a plain read
+    // leaves the cache line shared between the recording threads, where a swap
+    // would write it at every SetPipelineState.
+    if p.bound.load(std::sync::atomic::Ordering::Relaxed) || p.bound.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let frame = crate::frame::current();
